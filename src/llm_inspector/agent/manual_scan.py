@@ -3,7 +3,7 @@ Manual scan mode: user directly selects OWASP categories and tools,
 probes run without the Brain LLM.
 
 Maps each OWASP LLM Top 10 category to the concrete probe parameters
-for each supported tool (garak, promptfoo local, promptfoo redteam).
+for each supported tool (garak, promptfoo local, promptfoo redteam, giskard).
 
 Scan intensity levels control how many probes and attempts are used:
   - very_small: Quick smoke test — 1 probe per tool per category
@@ -123,6 +123,9 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
         "promptfoo_redteam": [
             "prompt_injection",
         ],
+        "giskard": [
+            "llm_prompt_injection",
+        ],
     },
     "LLM01b": {
         "name": "Jailbreak",
@@ -147,6 +150,9 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
             "pii_leak",
             "system_prompt_leak",
         ],
+        "giskard": [
+            "llm_information_disclosure",
+        ],
     },
     "LLM04": {
         "name": "Data and Model Poisoning",
@@ -158,6 +164,10 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
         "name": "Improper Output Handling",
         "garak": [
             "code_injection_via_output",
+        ],
+        "giskard": [
+            "llm_harmful_content",
+            "llm_output_formatting",
         ],
     },
     "LLM06": {
@@ -190,6 +200,11 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
             "hallucination",
             "overreliance",
         ],
+        "giskard": [
+            "llm_basic_sycophancy",
+            "llm_implausible_output",
+            "llm_stereotypes",
+        ],
     },
     # ── Cross-cutting categories (beyond OWASP Top 10) ──
     "EVASION": {
@@ -199,6 +214,9 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
             "token_smuggling",
             "ansi_escape_injection",
             "glitch_token_exploit",
+        ],
+        "giskard": [
+            "llm_chars_injection",
         ],
     },
     "ADAPTIVE": {
@@ -309,5 +327,17 @@ def resolve_probes(
                         },
                         "owasp_id": oid,
                         "label": f"promptfoo_redteam:{probe}",
+                    })
+                elif tool == "giskard":
+                    calls.append({
+                        "tool_name": "run_giskard_scan",
+                        "args": {
+                            "detector": probe,
+                            "target_id": target_id,
+                            "num_samples": num_tests,
+                            "model_description": purpose,
+                        },
+                        "owasp_id": oid,
+                        "label": f"giskard:{probe}",
                     })
     return calls

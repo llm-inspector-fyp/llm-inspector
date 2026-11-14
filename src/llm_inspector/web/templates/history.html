@@ -91,6 +91,8 @@
   .st-running .dot { background: #d29922; animation: pulse 1.5s infinite; }
   .st-failed, .st-error { background: #2d1117; color: #f85149; }
   .st-failed .dot, .st-error .dot { background: #f85149; }
+  .st-partial { background: #2d2006; color: #e3a03a; }
+  .st-partial .dot { background: #e3a03a; }
 
   @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
 
@@ -185,6 +187,7 @@ fetch('/api/history')
 function renderSummary() {
   const total = ALL_SCANS.length;
   const withFindings = ALL_SCANS.filter(s => s.findings_count > 0).length;
+  // "clean" only counts scans where every probe really tested the target
   const clean = ALL_SCANS.filter(s => s.findings_count === 0 && s.status === 'completed').length;
   const critTotal = ALL_SCANS.reduce((a, s) => a + (s.severity?.CRITICAL || 0), 0);
   const highTotal = ALL_SCANS.reduce((a, s) => a + (s.severity?.HIGH || 0), 0);
@@ -282,7 +285,7 @@ function filterScans(scans) {
 
   if (currentFilter === 'vuln') filtered = filtered.filter(s => s.findings_count > 0);
   else if (currentFilter === 'clean') filtered = filtered.filter(s => s.findings_count === 0 && s.status === 'completed');
-  else if (currentFilter === 'failed') filtered = filtered.filter(s => s.status === 'failed' || s.status === 'error');
+  else if (currentFilter === 'failed') filtered = filtered.filter(s => s.status === 'failed' || s.status === 'error' || s.status === 'partial');
 
   return filtered;
 }

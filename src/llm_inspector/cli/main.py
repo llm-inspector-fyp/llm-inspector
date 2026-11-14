@@ -46,6 +46,25 @@ app.add_typer(scan_app, name="scan")
 console = Console()
 
 
+def _print_scan_status(result) -> None:
+    """Print the scan status and, if any probe did not fully test the target,
+    a coverage table so a failed probe is never mistaken for a clean pass."""
+    status = getattr(result, "status", "completed")
+    color = {"completed": "green", "partial": "yellow", "failed": "red"}.get(status, "white")
+    console.print(f"[bold]Scan {result.scan_id} [{color}]{status.upper()}[/{color}].[/]")
+    incomplete = getattr(result, "incomplete_probes", [])
+    if not incomplete:
+        return
+    table = Table(title=f"Not a clean pass: {len(incomplete)} of {len(result.probe_outcomes)} probe(s)")
+    table.add_column("Probe")
+    table.add_column("Status")
+    table.add_column("Reason")
+    for o in incomplete:
+        kind = "partial" if o.status in ("vulnerable", "passed") else o.status
+        table.add_row(o.label, f"[yellow]{kind}[/]", o.message[:120])
+    console.print(table)
+
+
 def _db() -> Database:
     settings = get_settings()
     return Database(settings.db_path)
@@ -63,7 +82,7 @@ SEVERITY_COLOR = {
 @app.command()
 def init(
     provider: Optional[str] = typer.Option(
-        None, help="LLM provider: anthropic, openai, gemini, ollama."
+        None, help="LLM provider: anthropic, openai, groq, gemini, bedrock, ollama."
     ),
 ) -> None:
     """Initialize the local data directory and check your setup."""
@@ -200,7 +219,7 @@ def scan_run(
     ),
     requester: str = typer.Option("cli-user", help="Who is running this scan."),
     provider: Optional[str] = typer.Option(
-        None, help="LLM provider: anthropic, openai, gemini, ollama."
+        None, help="LLM provider: anthropic, openai, groq, gemini, bedrock, ollama."
     ),
     api_key: Optional[str] = typer.Option(
         None, help="API key for the chosen LLM provider (overrides env var)."
@@ -256,7 +275,7 @@ def scan_run(
         paths = write_reports(result, request, settings.data_dir / "reports")
 
         console.print("")
-        console.print(f"[bold]Scan {result.scan_id} complete.[/]")
+        _print_scan_status(result)
         table = Table(title="Findings")
         table.add_column("Severity")
         table.add_column("Vulnerability")
@@ -304,7 +323,7 @@ def scan_manual(
     ),
     tool: list[str] = typer.Option(
         ..., "--tool",
-        help="Tool to use: garak, promptfoo, promptfoo_redteam. Use 'all' for all available. Repeatable.",
+        help="Tool to use: garak, promptfoo, promptfoo_redteam, giskard. Use 'all' for all available. Repeatable.",
     ),
     requester: str = typer.Option("cli-user", help="Who is running this scan."),
     max_attempts: int = typer.Option(20, help="Max attempts per garak/promptfoo probe."),
@@ -342,7 +361,7 @@ def scan_manual(
     if "all" in vuln:
         vuln = list(MANUAL_SCAN_CATALOG.keys())
 
-    valid_tools = ["garak", "promptfoo", "promptfoo_redteam"]
+    valid_tools = ["garak", "promptfoo", "promptfoo_redteam", "giskard"]
     if "all" in tool:
         tool = valid_tools
 
@@ -409,7 +428,7 @@ def scan_manual(
         )
 
         console.print("")
-        console.print(f"[bold]Scan {result.scan_id} complete.[/]")
+        _print_scan_status(result)
         table = Table(title="Findings")
         table.add_column("Severity")
         table.add_column("Vulnerability")

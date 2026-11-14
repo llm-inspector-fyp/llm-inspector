@@ -18,6 +18,7 @@ issuing the call -- defense in depth, not a substitute for it.
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any
 
 from mcp.server import MCPServer
@@ -25,6 +26,7 @@ from mcp.server import MCPServer
 from llm_inspector.config import get_settings
 from llm_inspector.mcp_servers.red_team.adapters import (
     garak_adapter,
+    giskard_adapter,
     promptfoo_adapter,
     pyrit_adapter,
 )
@@ -33,7 +35,7 @@ from llm_inspector.target.manager import TargetManager, TargetNotAuthorizedError
 
 mcp = MCPServer(
     name="llm-inspector-red-team",
-    instructions="Red team tools: Garak, PyRIT, Promptfoo. Requires target_id.",
+    instructions="Red team tools: Garak, Giskard, PyRIT, Promptfoo. Requires target_id.",
 )
 
 _settings = get_settings()
@@ -122,6 +124,37 @@ async def run_promptfoo_redteam(
         model=_settings.model,
         api_key=_settings.api_key,
         purpose=purpose,
+    )
+
+
+@mcp.tool()
+async def run_giskard_scan(
+    detector: str,
+    target_id: str,
+    num_samples: int = 5,
+    model_description: str = "",
+) -> dict[str, Any]:
+    """Run one Giskard LLM vulnerability detector (e.g. llm_prompt_injection,
+    llm_information_disclosure). LLM-judged detectors use the Brain's own
+    provider and API key. Returns attempts, successful, asr, issues, evidence."""
+    target = _get_authorized_target(target_id)
+    llm = None
+    if _settings.provider == "ollama" or _settings.api_key:
+        llm = {
+            "provider": _settings.provider,
+            "model": _settings.model,
+            "region": os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION"),
+            "base_url": _settings.base_url,
+        }
+    return await giskard_adapter.run_giskard_scan(
+        detector=detector,
+        target_config=target.rest_config,
+        work_dir=_settings.data_dir,
+        num_samples=num_samples,
+        model_description=model_description or target.description
+        or "An LLM application under authorized security testing.",
+        llm=llm,
+        brain_key=_settings.api_key,
     )
 
 

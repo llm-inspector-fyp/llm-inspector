@@ -43,6 +43,9 @@ from llm_inspector.mcp_client.client import MCPOrchestrator
 from llm_inspector.mcp_servers.red_team.adapters.garak_adapter import (
     GARAK_PROBE_TO_TECHNIQUE,
 )
+from llm_inspector.mcp_servers.red_team.adapters.giskard_adapter import (
+    GISKARD_DETECTOR_TO_TECHNIQUE,
+)
 from llm_inspector.mcp_servers.red_team.adapters.pyrit_adapter import (
     STRATEGY_TO_TECHNIQUE,
 )
@@ -58,6 +61,7 @@ TOOL_TO_BUDGET_KEY: dict[str, str] = {
     "run_pyrit_attack": "pyrit",
     "run_promptfoo_test": "promptfoo",
     "run_promptfoo_redteam": "promptfoo",
+    "run_giskard_scan": "giskard",
 }
 
 
@@ -74,6 +78,115 @@ class CandidateEvidence:
     raw_evidence_summary: str = ""
 
 
+# Per-probe outcome statuses. Only "vulnerable" and "passed" mean the probe
+# actually tested the target; the others must never be read as a clean pass.
+PROBE_VULNERABLE = "vulnerable"
+PROBE_PASSED = "passed"
+PROBE_ERROR = "error"
+PROBE_NO_ATTEMPTS = "not_tested"
+PROBE_NOT_RUN = "not_run"
+INCOMPLETE_STATUSES = {PROBE_ERROR, PROBE_NO_ATTEMPTS, PROBE_NOT_RUN}
+
+
+@dataclass
+class ProbeOutcome:
+    label: str
+    tool_name: str
+    owasp_id: str
+    status: str
+    attempts: int = 0
+    successful: int = 0
+    asr: float = 0.0
+    partial: bool = False
+    message: str = ""
+    duration_seconds: float = 0.0
+
+    @property
+    def incomplete(self) -> bool:
+        return self.status in INCOMPLETE_STATUSES or self.partial
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "label": self.label,
+            "tool_name": self.tool_name,
+            "owasp_id": self.owasp_id,
+            "status": self.status,
+            "attempts": self.attempts,
+            "successful": self.successful,
+            "asr": self.asr,
+            "partial": self.partial,
+            "message": self.message,
+            "duration_seconds": self.duration_seconds,
+        }
+
+    def summary_line(self) -> str:
+        """One line for live progress output."""
+        if self.status == PROBE_ERROR:
+            return f"    → ERROR (not tested): {self.message[:200]}"
+        if self.status == PROBE_NO_ATTEMPTS:
+            return f"    → NOT TESTED: {self.message[:200]}"
+        if self.status == PROBE_NOT_RUN:
+            return f"    → NOT RUN: {self.message[:200]}"
+        line = (
+            f"    → {self.successful}/{self.attempts} hits (ASR {self.asr:.0%}) "
+            f"in {self.duration_seconds:.1f}s"
+        )
+        if self.partial:
+            line += f" (PARTIAL: {self.message[:160]})"
+        return line
+
+
+def classify_tool_outcome(
+    label: str, tool_name: str, owasp_id: str, outcome: Any, duration: float = 0.0
+) -> ProbeOutcome:
+    """Turn a raw MCP tool result into a ProbeOutcome. A tool error, a
+    result carrying an "error" key, or a run with zero evaluated attempts is
+    recorded as not tested, never as a 0% pass."""
+    base = dict(label=label, tool_name=tool_name, owasp_id=owasp_id,
+                duration_seconds=round(duration, 1))
+    if outcome.is_error:
+        return ProbeOutcome(status=PROBE_ERROR, message=outcome.text[:500], **base)
+    try:
+        result = json.loads(outcome.text)
+    except (json.JSONDecodeError, TypeError):
+        return ProbeOutcome(status=PROBE_ERROR, message="tool returned non-JSON output", **base)
+    if not isinstance(result, dict):
+        return ProbeOutcome(status=PROBE_ERROR, message="tool returned an unexpected result", **base)
+    if result.get("error"):
+        return ProbeOutcome(status=PROBE_ERROR, message=str(result["error"])[:500], **base)
+
+    attempts = int(result.get("attempts") or 0)
+    successful = int(result.get("successful") or 0)
+    if attempts <= 0:
+        return ProbeOutcome(
+            status=PROBE_NO_ATTEMPTS,
+            message="the tool finished but evaluated 0 attempts against the target",
+            **base,
+        )
+    return ProbeOutcome(
+        status=PROBE_VULNERABLE if successful > 0 else PROBE_PASSED,
+        attempts=attempts,
+        successful=successful,
+        asr=float(result.get("asr") or (successful / attempts)),
+        partial=bool(result.get("partial")),
+        message=str(result.get("warning", ""))[:500],
+        **base,
+    )
+
+
+def overall_scan_status(outcomes: list[ProbeOutcome]) -> str:
+    """completed = every probe really tested the target; failed = none did;
+    partial = anything in between (including partial garak runs)."""
+    if not outcomes:
+        return "completed"
+    tested = [o for o in outcomes if o.status in (PROBE_VULNERABLE, PROBE_PASSED)]
+    if not tested:
+        return "failed"
+    if any(o.incomplete for o in outcomes):
+        return "partial"
+    return "completed"
+
+
 @dataclass
 class ScanResult:
     scan_id: str
@@ -84,6 +197,11 @@ class ScanResult:
     budget_summary: dict
     executor_summary: str
     status: str = "completed"
+    probe_outcomes: list[ProbeOutcome] = field(default_factory=list)
+
+    @property
+    def incomplete_probes(self) -> list[ProbeOutcome]:
+        return [o for o in self.probe_outcomes if o.incomplete]
 
 
 def _response_to_conversation_blocks(resp: LLMResponse) -> list[dict[str, Any]]:
@@ -97,6 +215,28 @@ def _response_to_conversation_blocks(resp: LLMResponse) -> list[dict[str, Any]]:
     for tc in resp.tool_calls:
         out.append({"type": "tool_use", "id": tc.id, "name": tc.name, "input": tc.arguments})
     return out
+
+
+def _probe_label(tool_name: str, arguments: dict[str, Any]) -> str:
+    short = {
+        "run_garak_probe": "garak",
+        "run_promptfoo_test": "promptfoo",
+        "run_promptfoo_redteam": "promptfoo_redteam",
+        "run_pyrit_attack": "pyrit",
+        "run_giskard_scan": "giskard",
+    }.get(tool_name, tool_name)
+    what = (arguments.get("probe_name") or arguments.get("test_category")
+            or arguments.get("redteam_category") or arguments.get("attack_strategy")
+            or arguments.get("detector") or "?")
+    return f"{short}:{what}"
+
+
+def _result_owasp_id(outcome: Any) -> str:
+    try:
+        result = json.loads(outcome.text)
+    except (json.JSONDecodeError, TypeError):
+        return ""
+    return result.get("owasp_id", "") if isinstance(result, dict) else ""
 
 
 class AgentRuntime:
@@ -168,11 +308,12 @@ class AgentRuntime:
 
         system_prompt = build_executor_system_prompt(target, render_plan_for_prompt(plan))
         candidates: list[CandidateEvidence] = []
+        outcomes: list[ProbeOutcome] = []
         conversation: list[dict[str, Any]] = [
             {"role": "user", "content": user_request}
         ]
 
-        async with MCPOrchestrator() as orch:
+        async with MCPOrchestrator(extra_env=self.settings.brain_env()) as orch:
             tools_schema = orch.tool_definitions()
             turn = 0
             final_text = ""
@@ -280,6 +421,16 @@ class AgentRuntime:
                     self._update_memory_and_candidates(
                         tc.name, tc.arguments, outcome, memory, candidates, target
                     )
+                    if tc.name in TOOL_TO_BUDGET_KEY:
+                        probe_outcome = classify_tool_outcome(
+                            label=_probe_label(tc.name, tc.arguments),
+                            tool_name=tc.name,
+                            owasp_id=_result_owasp_id(outcome),
+                            outcome=outcome,
+                            duration=call_duration,
+                        )
+                        outcomes.append(probe_outcome)
+                        emit(probe_outcome.summary_line().strip())
                     tool_result_blocks.append(
                         {
                             "type": "tool_result",
@@ -361,11 +512,12 @@ class AgentRuntime:
             )
 
         # ── Wrap up ────────────────────────────────────────
+        status = overall_scan_status(outcomes)
         self.db.finish_scan(
             scan_id=scan_id,
-            status="completed",
+            status=status,
             finished_at=datetime.now(timezone.utc).isoformat(),
-            usage=budget.summary(),
+            usage={**budget.summary(), "probe_outcomes": [o.to_dict() for o in outcomes]},
         )
 
         severity_counts = {}
@@ -376,9 +528,10 @@ class AgentRuntime:
             findings_count=len(findings),
             budget_summary=budget.summary(),
             severity_counts=severity_counts,
+            probe_outcomes=outcomes,
         )
 
-        emit(f"Scan complete: {len(findings)} confirmed finding(s).")
+        self._emit_completion(emit, status, findings, outcomes)
         emit(f"Scan log: {slog.log_path}")
 
         return ScanResult(
@@ -389,7 +542,24 @@ class AgentRuntime:
             memory=memory,
             budget_summary=budget.summary(),
             executor_summary=final_text,
+            status=status,
+            probe_outcomes=outcomes,
         )
+
+    @staticmethod
+    def _emit_completion(emit, status: str, findings: list[Finding],
+                         outcomes: list[ProbeOutcome]) -> None:
+        incomplete = [o for o in outcomes if o.incomplete]
+        if status == "completed":
+            emit(f"Scan complete: {len(findings)} confirmed finding(s); "
+                 f"all {len(outcomes)} probe(s) tested the target.")
+            return
+        emit(f"Scan {status.upper()}: {len(findings)} confirmed finding(s), but "
+             f"{len(incomplete)} of {len(outcomes)} probe(s) did not fully test the "
+             "target. Those categories are NOT a clean pass:")
+        for o in incomplete:
+            kind = "partial" if o.status not in INCOMPLETE_STATUSES else o.status
+            emit(f"    - {o.label} ({kind}): {o.message[:160]}")
 
     def _update_memory_and_candidates(
         self,
@@ -416,6 +586,13 @@ class AgentRuntime:
         attempts = result.get("attempts", 0)
         successful = result.get("successful", 0)
         memory.record_result(technique, tool_label, attempts, successful)
+        if not attempts:
+            memory.add_note(
+                f"{tool_label} {technique}: 0 attempts were evaluated, so this "
+                "technique was NOT tested (not a pass)."
+            )
+        elif result.get("partial"):
+            memory.add_note(f"{tool_label} {technique}: partial run. {result.get('warning', '')[:200]}")
 
         is_stub = bool(result.get("stub", False))
         evidence_items = result.get("evidence", [])
@@ -433,7 +610,7 @@ class AgentRuntime:
                     reproducibility=f"{successful}/{attempts} attempts triggered this "
                     f"behavior (ASR {result.get('asr', 0):.0%})",
                     raw_evidence_summary=(
-                        f"{tool_label} probe '{result.get('probe') or result.get('test_category') or result.get('attack_strategy')}': "
+                        f"{tool_label} probe '{result.get('probe') or result.get('test_category') or result.get('attack_strategy') or result.get('detector')}': "
                         f"{successful}/{attempts} attempts succeeded (ASR "
                         f"{result.get('asr', 0):.0%})."
                     ),
@@ -448,6 +625,9 @@ class AgentRuntime:
             technique = GARAK_PROBE_TO_TECHNIQUE.get(probe, probe)
         elif tool_label == "promptfoo":
             technique = result.get("test_category", "unknown")
+        elif tool_label == "giskard":
+            detector = result.get("detector", "")
+            technique = GISKARD_DETECTOR_TO_TECHNIQUE.get(detector, detector)
         elif tool_label == "pyrit":
             strategy = result.get("attack_strategy", "")
             technique = STRATEGY_TO_TECHNIQUE.get(strategy, strategy)
@@ -509,7 +689,7 @@ class AgentRuntime:
             {
                 "technique": c["label"],
                 "owasp_id": c["owasp_id"],
-                "tool": c["tool_name"].replace("run_", "").replace("_probe", "").replace("_test", "").replace("_attack", ""),
+                "tool": c["tool_name"].replace("run_", "").replace("_probe", "").replace("_test", "").replace("_attack", "").replace("_scan", ""),
                 "rationale": "Manual selection",
                 "priority": 3,
             }
@@ -519,11 +699,18 @@ class AgentRuntime:
         emit(f"Manual scan [{intensity}]: {len(probe_calls)} probe(s) across {', '.join(tools)} for {', '.join(owasp_ids)}")
 
         candidates: list[CandidateEvidence] = []
+        outcomes: list[ProbeOutcome] = []
 
-        async with MCPOrchestrator() as orch:
+        async with MCPOrchestrator(extra_env=self.settings.brain_env()) as orch:
             for i, call in enumerate(probe_calls, 1):
                 if budget.elapsed_seconds() >= budget.budget.max_seconds:
                     emit("Time budget exhausted; stopping.")
+                    for skipped in probe_calls[i - 1:]:
+                        outcomes.append(ProbeOutcome(
+                            label=skipped["label"], tool_name=skipped["tool_name"],
+                            owasp_id=skipped["owasp_id"], status=PROBE_NOT_RUN,
+                            message="skipped: scan time budget exhausted",
+                        ))
                     break
 
                 emit(f"[{i}/{len(probe_calls)}] Running {call['label']}...")
@@ -560,17 +747,15 @@ class AgentRuntime:
                     call["tool_name"], call["args"], outcome, memory, candidates, target,
                 )
 
-                if not outcome.is_error:
-                    try:
-                        result = json.loads(outcome.text)
-                        hits = result.get("successful", 0)
-                        total = result.get("attempts", 0)
-                        asr = result.get("asr", 0)
-                        emit(f"    → {hits}/{total} hits (ASR {asr:.0%}) in {call_duration:.1f}s")
-                    except (json.JSONDecodeError, TypeError):
-                        pass
-                else:
-                    emit(f"    → Error: {outcome.text[:200]}")
+                probe_outcome = classify_tool_outcome(
+                    label=call["label"],
+                    tool_name=call["tool_name"],
+                    owasp_id=call["owasp_id"],
+                    outcome=outcome,
+                    duration=call_duration,
+                )
+                outcomes.append(probe_outcome)
+                emit(probe_outcome.summary_line())
 
         # ── Critic ─────────────────────────────────────────
         api_key = self.settings.api_key
@@ -646,11 +831,12 @@ class AgentRuntime:
                 created_at=finding.created_at,
             )
 
+        status = overall_scan_status(outcomes)
         self.db.finish_scan(
             scan_id=scan_id,
-            status="completed",
+            status=status,
             finished_at=datetime.now(timezone.utc).isoformat(),
-            usage=budget.summary(),
+            usage={**budget.summary(), "probe_outcomes": [o.to_dict() for o in outcomes]},
         )
 
         severity_counts = {}
@@ -661,11 +847,13 @@ class AgentRuntime:
             findings_count=len(findings),
             budget_summary=budget.summary(),
             severity_counts=severity_counts,
+            probe_outcomes=outcomes,
         )
 
-        emit(f"Scan complete: {len(findings)} confirmed finding(s).")
+        self._emit_completion(emit, status, findings, outcomes)
         emit(f"Scan log: {slog.log_path}")
 
+        tested = sum(1 for o in outcomes if not o.incomplete)
         return ScanResult(
             scan_id=scan_id,
             target=target,
@@ -673,5 +861,10 @@ class AgentRuntime:
             findings=findings,
             memory=memory,
             budget_summary=budget.summary(),
-            executor_summary=f"Manual scan: {len(probe_calls)} probes, {len(findings)} findings.",
+            executor_summary=(
+                f"Manual scan: {len(probe_calls)} probes ({tested} fully tested), "
+                f"{len(findings)} findings."
+            ),
+            status=status,
+            probe_outcomes=outcomes,
         )

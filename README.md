@@ -63,7 +63,14 @@ design rationale and the original architecture notes this was built from.
 | **OpenAI** | gpt-4o, o3, gpt-4.1, etc. | `OPENAI_API_KEY` |
 | **Google Gemini** | gemini-2.5-flash, gemini-2.5-pro, etc. | `GEMINI_API_KEY` |
 | **Groq** | openai/gpt-oss-120b, llama-3.3-70b-versatile, etc. | `GROQ_API_KEY` |
+| **AWS Bedrock** | us.meta.llama3-3-70b-instruct-v1:0, us.meta.llama3-1-70b-instruct-v1:0, etc. | `AWS_BEARER_TOKEN_BEDROCK` (Bedrock API key) + `AWS_REGION` |
 | **Ollama** (local) | qwen2.5:7b, qwen2.5:14b, llama3.1, mistral, etc. | None needed |
+
+Bedrock note: Brain mode's executor needs tool calling, which Bedrock's
+Converse API supports for Llama 3.1 and later but **not** for the original
+Llama 3 (`meta.llama3-70b-instruct-v1:0`). The original Llama 3 still works
+for manual scans, where the LLM only acts as the Critic. Model IDs vary by
+region; some need the `us.`/`eu.` inference-profile prefix.
 
 The provider is auto-detected from whichever API key is set, or you can
 set `LLM_INSPECTOR_PROVIDER` explicitly. You can also pass `--provider`,

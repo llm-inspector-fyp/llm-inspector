@@ -278,6 +278,10 @@ PROVIDER_TO_PROMPTFOO: dict[str, dict[str, str]] = {
         "env_key": "",
         "api_host": "http://localhost:11434",
     },
+    "bedrock": {
+        "prefix": "bedrock:",
+        "env_key": "AWS_BEARER_TOKEN_BEDROCK",
+    },
 }
 
 # Redteam plugins relevant to LLM security testing, grouped by OWASP category.
@@ -349,6 +353,11 @@ def _build_promptfoo_provider_id(
 
     if provider == "ollama":
         env["OLLAMA_BASE_URL"] = info.get("api_host", "http://localhost:11434")
+
+    if provider == "bedrock":
+        region = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
+        if region:
+            env["AWS_BEDROCK_REGION"] = region
 
     return provider_id, env
 

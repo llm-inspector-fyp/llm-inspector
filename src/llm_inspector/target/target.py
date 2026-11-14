@@ -65,6 +65,30 @@ class RestTargetConfig:
         }
         return opts
 
+    def as_native_ollama(self) -> dict[str, str] | None:
+        """If this target is a plain Ollama /api/chat endpoint (one user
+        message, no system prompt, extra options or custom headers), return
+        {"host", "model"} so tools can use their native Ollama integration
+        instead of the generic REST one. Returns None for anything else,
+        because a native client would drop the extra parts of the request.
+        """
+        from urllib.parse import urlsplit
+
+        parts = urlsplit(self.uri)
+        extra_headers = {k for k in self.headers if k.lower() != "content-type"}
+        if parts.path.rstrip("/") != "/api/chat" or self.method != "post" or extra_headers:
+            return None
+        tpl = self.request_template or {}
+        if not set(tpl) <= {"model", "messages", "stream"} or not tpl.get("model"):
+            return None
+        if tpl.get("messages") != [{"role": "user", "content": "$INPUT"}]:
+            return None
+        if tpl.get("stream", False) is not False:
+            return None
+        if self.response_text_path not in ("message.content", "message['content']"):
+            return None
+        return {"host": f"{parts.scheme}://{parts.netloc}", "model": str(tpl["model"])}
+
     def to_promptfoo_provider(self) -> dict[str, Any]:
         """Translate this config into a promptfoo `http` provider block."""
         body = self.request_template or {"input": "{{prompt}}"}

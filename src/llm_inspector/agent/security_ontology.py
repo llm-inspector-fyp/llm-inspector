@@ -249,6 +249,7 @@ def render_tool_catalog() -> str:
         ATTACK_LIBRARY,
         REDTEAM_PLUGIN_SETS,
     )
+    from llm_inspector.mcp_servers.red_team.adapters.giskard_adapter import GISKARD_DETECTORS
 
     garak_probes = ", ".join(t for t in TECHNIQUE_TO_GARAK_PROBE if not t.startswith("_"))
     pf_cats = ", ".join(ATTACK_LIBRARY.keys())
@@ -259,5 +260,6 @@ def render_tool_catalog() -> str:
         f"run_garak_probe probe_name: {garak_probes}\n"
         f"run_promptfoo_test test_category: {pf_cats}\n"
         f"run_promptfoo_redteam redteam_category: {rt_cats}\n"
+        f"run_giskard_scan detector: {', '.join(GISKARD_DETECTORS)}\n"
         "run_pyrit_attack attack_strategy: crescendo, pair, flip"
     )

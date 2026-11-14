@@ -47,7 +47,8 @@ class MCPOrchestrator:
     aggregate tool list in Anthropic `tools=[...]` format.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, extra_env: dict[str, str] | None = None) -> None:
+        self._extra_env = dict(extra_env or {})
         self._stack = AsyncExitStack()
         self._sessions: dict[str, ClientSession] = {}
         self._tool_owner: dict[str, str] = {}
@@ -67,7 +68,7 @@ class MCPOrchestrator:
             # safe subset. Our servers need LLM_INSPECTOR_DATA_DIR (to open
             # the same SQLite DB the CLI/runtime uses for target lookups)
             # so we explicitly inherit the full parent environment instead.
-            env=dict(os.environ),
+            env={**os.environ, **self._extra_env},
         )
         read, write = await self._stack.enter_async_context(stdio_client(params))
         session = await self._stack.enter_async_context(ClientSession(read, write))

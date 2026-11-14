@@ -158,17 +158,6 @@ class ScanLogger:
         result_stats: dict | None = None,
     ) -> None:
         self._tool_call_count += 1
-        status = "ERROR" if is_error else "OK"
-        if is_error:
-            self._tool_fail += 1
-        else:
-            self._tool_success += 1
-
-        self._subsection(f"Tool Call #{self._tool_call_count}: {tool_name} [{status}]")
-        self._kv("Duration", f"{duration_seconds:.1f}s", indent=6)
-
-        args_str = json.dumps(arguments, indent=2)
-        self._block("Arguments", args_str, max_lines=10)
 
         result_data = result_stats
         if result_data is None:
@@ -177,7 +166,25 @@ class ScanLogger:
             except (json.JSONDecodeError, TypeError):
                 result_data = None
 
-        if isinstance(result_data, dict) and not is_error:
+        # A tool can return normally with an "error" field (e.g. garak
+        # crashed); that is a failed call, not an OK one.
+        tool_reported_error = isinstance(result_data, dict) and bool(result_data.get("error"))
+        if is_error or tool_reported_error:
+            status = "ERROR"
+            self._tool_fail += 1
+        else:
+            status = "PARTIAL" if isinstance(result_data, dict) and result_data.get("partial") else "OK"
+            self._tool_success += 1
+
+        self._subsection(f"Tool Call #{self._tool_call_count}: {tool_name} [{status}]")
+        self._kv("Duration", f"{duration_seconds:.1f}s", indent=6)
+
+        args_str = json.dumps(arguments, indent=2)
+        self._block("Arguments", args_str, max_lines=10)
+
+        if tool_reported_error and not is_error:
+            self._block("Error Detail", str(result_data["error"]), max_lines=5)
+        elif isinstance(result_data, dict) and not is_error:
             attempts = result_data.get("attempts", 0)
             successful = result_data.get("successful", 0)
             asr = result_data.get("asr", 0)
@@ -235,8 +242,18 @@ class ScanLogger:
         findings_count: int,
         budget_summary: dict,
         severity_counts: dict | None = None,
+        probe_outcomes: list | None = None,
     ) -> None:
         self._section("SCAN COMPLETE")
+        if probe_outcomes:
+            incomplete = [o for o in probe_outcomes if o.incomplete]
+            self._append(
+                f"\n    Probe coverage     : {len(probe_outcomes) - len(incomplete)} of "
+                f"{len(probe_outcomes)} probe(s) fully tested the target"
+            )
+            for o in incomplete:
+                kind = "partial" if o.partial and o.status in ("vulnerable", "passed") else o.status
+                self._append(f"      NOT A CLEAN PASS  {o.label} [{kind}]: {o.message[:160]}")
         self._append(f"""
     Findings confirmed : {findings_count}
     Total tool calls   : {self._tool_call_count} ({self._tool_success} ok, {self._tool_fail} failed)

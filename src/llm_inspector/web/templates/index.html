@@ -166,6 +166,9 @@
           <div class="tool-chip" onclick="toggleTool(this, 'promptfoo_redteam')">
             <input type="checkbox" data-tool="promptfoo_redteam"> Promptfoo Redteam (LLM)
           </div>
+          <div class="tool-chip" onclick="toggleTool(this, 'giskard')">
+            <input type="checkbox" data-tool="giskard"> Giskard Scan
+          </div>
         </div>
       </div>
 
@@ -381,8 +384,24 @@ function showResults(data) {
   document.getElementById('results-panel').style.display = 'block';
   const container = document.getElementById('results-content');
 
+  let coverage = '';
+  const incomplete = data.incomplete || [];
+  if (incomplete.length) {
+    coverage = '<div style="border:1px solid #9e6a03;background:#2d2006;color:#e3a03a;border-radius:6px;padding:10px 12px;margin-bottom:12px;">'
+      + '<strong>Scan ' + escHtml(String(data.status || '').toUpperCase()) + ':</strong> '
+      + incomplete.length + ' of ' + (data.probe_count || '?') + ' probe(s) did not fully test the target. '
+      + 'No findings from these probes does <strong>not</strong> mean the target is safe.<ul style="margin:6px 0 0 18px;">';
+    incomplete.forEach(o => {
+      const kind = o.partial && (o.status === 'vulnerable' || o.status === 'passed') ? 'partial' : o.status;
+      coverage += '<li><code>' + escHtml(o.label) + '</code> [' + escHtml(kind) + ']: ' + escHtml(o.message || '') + '</li>';
+    });
+    coverage += '</ul></div>';
+  }
+
   if (!data.findings || data.findings.length === 0) {
-    container.innerHTML = '<p style="color:#8b949e;">No vulnerabilities found.</p>';
+    container.innerHTML = coverage + (incomplete.length
+      ? '<p style="color:#8b949e;">No vulnerabilities confirmed in the probes that did run.</p>'
+      : '<p style="color:#8b949e;">No vulnerabilities found.</p>');
   } else {
     let html = '<table class="findings-table"><thead><tr><th>Severity</th><th>Vulnerability</th><th>OWASP</th><th>Confidence</th><th>Tool</th></tr></thead><tbody>';
     data.findings.forEach((f, i) => {
@@ -401,7 +420,7 @@ function showResults(data) {
       html += '</div></td></tr>';
     });
     html += '</tbody></table>';
-    container.innerHTML = html;
+    container.innerHTML = coverage + html;
   }
 
   let links = '<div class="report-links"><span>Reports:</span>';

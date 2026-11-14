@@ -4,7 +4,8 @@ Central configuration for LLM Inspector.
 Loads from environment variables / a .env file. The LLM API key must
 always come from the user (env var, .env file, or an explicit --api-key
 flag on the CLI). Supports multiple LLM providers as the reasoning brain:
-Anthropic (Claude), OpenAI, Google Gemini, or Ollama (local).
+Anthropic (Claude), OpenAI, Groq, Google Gemini, AWS Bedrock (e.g. Llama 3.x
+70B, authenticated with a Bedrock API key), or Ollama (local).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ class Budget:
             "garak": 100,
             "pyrit": 50,
             "promptfoo": 200,
+            "giskard": 50,
         }
     )
 
@@ -50,19 +52,24 @@ def _detect_provider() -> str:
         return "groq"
     if os.getenv("GEMINI_API_KEY"):
         return "gemini"
+    if os.getenv("AWS_BEARER_TOKEN_BEDROCK"):
+        return "bedrock"
     if os.getenv("OLLAMA_BASE_URL") or os.getenv("LLM_INSPECTOR_PROVIDER", "").lower() == "ollama":
         return "ollama"
     return "anthropic"
 
 
+PROVIDER_KEY_ENV = {
+    "anthropic": "ANTHROPIC_API_KEY",
+    "openai": "OPENAI_API_KEY",
+    "groq": "GROQ_API_KEY",
+    "gemini": "GEMINI_API_KEY",
+    "bedrock": "AWS_BEARER_TOKEN_BEDROCK",
+}
+
+
 def _detect_api_key(provider: str) -> str | None:
-    env_map = {
-        "anthropic": "ANTHROPIC_API_KEY",
-        "openai": "OPENAI_API_KEY",
-        "groq": "GROQ_API_KEY",
-        "gemini": "GEMINI_API_KEY",
-    }
-    return os.getenv(env_map.get(provider, ""))
+    return os.getenv(PROVIDER_KEY_ENV.get(provider, ""))
 
 
 def _detect_model(provider: str) -> str:
@@ -92,6 +99,18 @@ class Settings:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         (self.data_dir / "reports").mkdir(parents=True, exist_ok=True)
         (self.data_dir / "scans").mkdir(parents=True, exist_ok=True)
+
+    def brain_env(self) -> dict[str, str]:
+        """Env vars that make child processes (MCP servers and the tools they
+        launch) use exactly this Brain provider, model and single API key,
+        including a key given with --api-key rather than in .env."""
+        env = {"LLM_INSPECTOR_PROVIDER": self.provider, "LLM_INSPECTOR_MODEL": self.model}
+        key_env = PROVIDER_KEY_ENV.get(self.provider)
+        if key_env and self.api_key:
+            env[key_env] = self.api_key
+        if self.base_url:
+            env["LLM_INSPECTOR_BASE_URL"] = self.base_url
+        return env
 
     @property
     def db_path(self) -> Path:

@@ -3,8 +3,8 @@ Provider-agnostic LLM client abstraction.
 
 LLM Inspector uses an LLM as its reasoning brain (Planner, Executor,
 Critic). This module defines a unified interface so the user can bring
-any supported provider's API key -- Anthropic (Claude), OpenAI, Google
-Gemini, or a local Ollama instance -- without the rest of the codebase
+any supported provider's API key -- Anthropic (Claude), OpenAI, Groq,
+Google Gemini, AWS Bedrock, or a local Ollama instance -- without the rest of the codebase
 caring which one is behind the scenes.
 
 Each provider adapter translates the unified message/tool format into
@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -443,6 +444,200 @@ class OllamaClient(BaseLLMClient):
 
 
 # ---------------------------------------------------------------------------
+# AWS Bedrock (Converse API) -- e.g. Meta Llama 3.x 70B
+# ---------------------------------------------------------------------------
+
+BEDROCK_KEY_ENV = "AWS_BEARER_TOKEN_BEDROCK"
+
+
+class BedrockToolUseUnsupported(RuntimeError):
+    """The chosen Bedrock model cannot call tools, which Brain mode needs."""
+
+
+class BedrockClient(BaseLLMClient):
+    """Amazon Bedrock via the Converse API, authenticated with a Bedrock API
+    key (bearer token). boto3 reads the key from AWS_BEARER_TOKEN_BEDROCK,
+    so no IAM access keys are needed. Region comes from AWS_REGION /
+    AWS_DEFAULT_REGION (default us-east-1).
+
+    Tool calling (needed by Brain mode's executor loop) works only on models
+    whose Converse support includes tool use -- e.g. Meta Llama 3.1 / 3.3,
+    not the original Llama 3. Planner and Critic calls need no tools, so
+    manual scans work with any Bedrock text model.
+    """
+
+    provider_name = "bedrock"
+
+    def __init__(self, api_key: str | None = None, region: str | None = None, client: Any = None) -> None:
+        import os
+
+        self.region = (region or os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION")
+                       or "us-east-1")
+        if client is not None:          # injected in tests
+            self._client = client
+            return
+        if api_key:
+            # boto3 only reads the bearer token from the environment. Setting
+            # it here also lets the MCP server subprocesses (and promptfoo)
+            # inherit it.
+            os.environ[BEDROCK_KEY_ENV] = api_key
+        import boto3
+        from botocore.config import Config
+
+        self._client = boto3.client(
+            "bedrock-runtime",
+            region_name=self.region,
+            config=Config(read_timeout=300, retries={"max_attempts": 4, "mode": "adaptive"}),
+        )
+
+    async def create_message(self, *, model, max_tokens, system, messages, tools=None) -> LLMResponse:
+        import asyncio
+
+        kwargs: dict[str, Any] = {
+            "modelId": model,
+            "messages": self.convert_messages(messages),
+            "inferenceConfig": {"maxTokens": max_tokens},
+        }
+        if system:
+            kwargs["system"] = [{"text": system}]
+        if tools:
+            kwargs["toolConfig"] = {"tools": [self._to_bedrock_tool(t) for t in tools]}
+
+        try:
+            resp = await asyncio.to_thread(self._client.converse, **kwargs)
+        except Exception as e:  # botocore ClientError and friends
+            msg = str(e)
+            low = msg.lower()
+            if tools and "tool" in low and "support" in low:
+                raise BedrockToolUseUnsupported(
+                    f"Bedrock model {model!r} rejected tool use ({msg}). Brain mode needs a "
+                    "model with tool calling, e.g. us.meta.llama3-3-70b-instruct-v1:0 or "
+                    "us.meta.llama3-1-70b-instruct-v1:0. Manual scans (Critic only) still "
+                    "work with this model."
+                ) from e
+            raise
+
+        text_parts: list[str] = []
+        tool_calls: list[ToolCall] = []
+        for block in resp.get("output", {}).get("message", {}).get("content", []) or []:
+            if "text" in block and block["text"]:
+                text_parts.append(block["text"])
+            elif "toolUse" in block:
+                tu = block["toolUse"]
+                tool_calls.append(ToolCall(
+                    id=tu.get("toolUseId", ""),
+                    name=tu.get("name", ""),
+                    arguments=tu.get("input") or {},
+                ))
+
+        text = "\n".join(text_parts)
+        if tools and not tool_calls:
+            # Llama on Bedrock sometimes writes the call as JSON text instead
+            # of a toolUse block; recover it so Brain mode keeps working.
+            tool_calls = self.extract_text_tool_calls(text, {t["name"] for t in tools})
+            if tool_calls:
+                text = ""
+
+        usage = resp.get("usage", {}) or {}
+        return LLMResponse(
+            text=text,
+            tool_calls=tool_calls,
+            input_tokens=int(usage.get("inputTokens", 0) or 0),
+            output_tokens=int(usage.get("outputTokens", 0) or 0),
+        )
+
+    @staticmethod
+    def extract_text_tool_calls(text: str, tool_names: set[str]) -> list[ToolCall]:
+        """Parse JSON tool calls Llama emitted as plain text, e.g.
+        {"type": "function", "name": "x", "parameters": {...}}. Only names of
+        tools that were actually offered are accepted."""
+        calls: list[ToolCall] = []
+        decoder = json.JSONDecoder()
+        cleaned = text.replace("<|python_tag|>", "")
+        i = 0
+        while (start := cleaned.find("{", i)) != -1:
+            try:
+                obj, end = decoder.raw_decode(cleaned, start)
+            except ValueError:
+                i = start + 1
+                continue
+            i = end
+            if not isinstance(obj, dict):
+                continue
+            if isinstance(obj.get("function"), dict):  # OpenAI-style wrapper
+                obj = obj["function"]
+            name = obj.get("name")
+            args = obj.get("parameters", obj.get("arguments", {}))
+            if isinstance(args, str):
+                try:
+                    args = json.loads(args)
+                except ValueError:
+                    continue
+            if name in tool_names and isinstance(args, dict):
+                calls.append(ToolCall(id=f"txt_{uuid.uuid4().hex[:12]}", name=name, arguments=args))
+        return calls
+
+    def estimate_cost(self, input_tokens: int, output_tokens: int) -> float:
+        # Approximate on-demand price of Llama 3.x 70B on Bedrock (USD per
+        # 1M tokens); check your region's pricing for exact figures.
+        return (input_tokens / 1_000_000) * 0.72 + (output_tokens / 1_000_000) * 0.72
+
+    @staticmethod
+    def _to_bedrock_tool(tool: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "toolSpec": {
+                "name": tool["name"],
+                "description": tool.get("description", "") or tool["name"],
+                "inputSchema": {"json": tool.get("input_schema") or {"type": "object", "properties": {}}},
+            }
+        }
+
+    @staticmethod
+    def convert_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Translate the runtime's Anthropic-style history into Converse
+        messages. Converse rejects empty text blocks and needs roles to
+        alternate, so consecutive same-role messages are merged."""
+        out: list[dict[str, Any]] = []
+        for msg in messages:
+            role = "assistant" if msg["role"] == "assistant" else "user"
+            content = msg.get("content")
+            blocks: list[dict[str, Any]] = []
+            if isinstance(content, str):
+                if content:
+                    blocks.append({"text": content})
+            elif isinstance(content, list):
+                for b in content:
+                    btype = b.get("type")
+                    if btype == "text" and b.get("text"):
+                        blocks.append({"text": b["text"]})
+                    elif btype == "tool_use":
+                        blocks.append({"toolUse": {
+                            "toolUseId": b["id"], "name": b["name"], "input": b.get("input") or {},
+                        }})
+                    elif btype == "tool_result":
+                        result_text = b.get("content", "")
+                        if not isinstance(result_text, str):
+                            result_text = json.dumps(result_text)
+                        tr: dict[str, Any] = {
+                            "toolUseId": b["tool_use_id"],
+                            "content": [{"text": result_text or "(empty result)"}],
+                        }
+                        if b.get("is_error"):
+                            tr["status"] = "error"
+                        blocks.append({"toolResult": tr})
+            elif content is not None:
+                blocks.append({"text": json.dumps(content)})
+            if not blocks:
+                blocks.append({"text": "(no content)"})
+
+            if out and out[-1]["role"] == role:
+                out[-1]["content"].extend(blocks)
+            else:
+                out.append({"role": role, "content": blocks})
+        return out
+
+
+# ---------------------------------------------------------------------------
 # Factory
 # ---------------------------------------------------------------------------
 
@@ -452,6 +647,7 @@ PROVIDER_REGISTRY: dict[str, type[BaseLLMClient]] = {
     "groq": GroqClient,
     "gemini": GeminiClient,
     "ollama": OllamaClient,
+    "bedrock": BedrockClient,
 }
 
 DEFAULT_MODELS: dict[str, str] = {
@@ -460,6 +656,7 @@ DEFAULT_MODELS: dict[str, str] = {
     "groq": "openai/gpt-oss-20b",
     "gemini": "gemini-2.5-flash",
     "ollama": "qwen2.5:14b",
+    "bedrock": "us.meta.llama3-3-70b-instruct-v1:0",
 }
 
 
@@ -484,6 +681,15 @@ def build_llm_client(
 
     if provider == "ollama":
         return OllamaClient(base_url=base_url or "http://localhost:11434")
+
+    if provider == "bedrock":
+        import os
+        if not api_key and not os.getenv(BEDROCK_KEY_ENV):
+            raise ValueError(
+                "No Bedrock API key provided. Set AWS_BEARER_TOKEN_BEDROCK (and "
+                "AWS_REGION) in your environment/.env, or pass --api-key to the CLI."
+            )
+        return BedrockClient(api_key=api_key)
 
     # Don't pass a local base_url (e.g. Ollama's localhost) to cloud providers —
     # it's almost certainly a leftover from a different provider config.

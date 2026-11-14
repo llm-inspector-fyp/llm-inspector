@@ -171,6 +171,9 @@ async def _run_scan(data, scan_mode, log_queue, scan_id_holder):
     log_queue.put({
         "type": "result",
         "scan_id": result.scan_id,
+        "status": result.status,
+        "incomplete": [o.to_dict() for o in result.incomplete_probes],
+        "probe_count": len(result.probe_outcomes),
         "findings": findings_list,
         "report_md": str(paths["markdown"]),
         "report_json": str(paths["json"]),
@@ -397,7 +400,7 @@ def target_register():
 
 
 def main():
-    print("LLM Inspector Web UI → http://localhost:5000")
+    print("LLM Inspector Web UI -> http://localhost:5000")
     app.run(host="0.0.0.0", port=5000, debug=False)
 
 

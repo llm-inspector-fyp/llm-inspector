@@ -65,6 +65,41 @@ def render_markdown_report(result: "ScanResult", user_request: str) -> str:
                   "this validation does and does not guarantee.")
     lines.append("")
 
+    outcomes = getattr(result, "probe_outcomes", []) or []
+    incomplete = [o for o in outcomes if o.incomplete]
+    status = getattr(result, "status", "completed")
+    lines.append(f"**Scan status:** {status.upper()}")
+    lines.append("")
+    if incomplete:
+        lines.append(
+            f"> **Warning:** {len(incomplete)} of {len(outcomes)} probe(s) did not "
+            "fully test the target (errors, zero evaluated attempts, partial runs "
+            "or skipped). The absence of findings for those probes is **not** "
+            "evidence that the target is safe. See *Test Coverage* below."
+        )
+        lines.append("")
+
+    if outcomes:
+        lines.append("## Test Coverage")
+        lines.append("")
+        lines.append("| Probe | Category | Status | Hits / Attempts | ASR | Note |")
+        lines.append("|---|---|---|---|---|---|")
+        for o in outcomes:
+            if o.status in ("vulnerable", "passed"):
+                status_txt = o.status.upper() + (" (PARTIAL)" if o.partial else "")
+                counts = f"{o.successful}/{o.attempts}"
+                asr = f"{o.asr:.0%}"
+            else:
+                status_txt = {"error": "ERROR — not tested",
+                              "not_tested": "NOT TESTED (0 attempts)",
+                              "not_run": "NOT RUN"}.get(o.status, o.status)
+                counts, asr = "—", "—"
+            note = o.message.replace("|", "\\|").replace("\n", " ")[:160]
+            lines.append(
+                f"| `{o.label}` | {o.owasp_id or '—'} | {status_txt} | {counts} | {asr} | {note} |"
+            )
+        lines.append("")
+
     lines.append("## Test Plan")
     lines.append("")
     for item in sorted(result.plan, key=lambda x: x.get("priority", 99)):
@@ -112,6 +147,8 @@ def render_json_report(result: "ScanResult", user_request: str) -> dict:
         "target": result.target.to_dict(),
         "request": user_request,
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "status": getattr(result, "status", "completed"),
+        "probe_outcomes": [o.to_dict() for o in getattr(result, "probe_outcomes", []) or []],
         "plan": result.plan,
         "findings": [f.to_dict() for f in result.findings],
         "severity_counts": _severity_counts(result.findings),
