@@ -1,7 +1,7 @@
 import { Observable } from 'rxjs';
 import {
-  BrainConfig, Catalog, ConnectionResult, ProfileInput, Report, ScanConfig, ScanRun,
-  Session, Target, TargetInput, TargetProfile, TestSuggestion, User,
+  BrainConfig, Catalog, ConnectionResult, ProfileInput, RegisterResult, Report, ScanConfig, ScanRun,
+  Session, Target, TargetInput, TargetProfile, TestSuggestion, VerificationInfo,
 } from './models';
 
 /** Error returned by every API call. `fields` maps a form field to its message. */
@@ -20,7 +20,9 @@ export class ApiError extends Error {
  */
 export abstract class Api {
   // UC-01 Register User
-  abstract register(name: string, email: string, password: string): Observable<User>;
+  abstract register(name: string, email: string, password: string): Observable<RegisterResult>;
+  abstract verifyEmail(email: string, code: string): Observable<void>;
+  abstract resendVerification(email: string): Observable<VerificationInfo>;
   abstract login(email: string, password: string): Observable<Session>;
 
   // UC-02 Register Target LLM

@@ -11,12 +11,14 @@ import { SettingsComponent } from './pages/settings.component';
 import { TargetConfigureComponent } from './pages/target-configure.component';
 import { TargetFormComponent } from './pages/target-form.component';
 import { TargetsComponent } from './pages/targets.component';
+import { VerifyEmailComponent } from './pages/verify-email.component';
 
 // One route per screen. Everything except login and register needs a logged-in user.
 export const routes: Routes = [
   { path: '', pathMatch: 'full', component: LandingComponent },
   { path: 'login', component: LoginComponent },
   { path: 'register', component: RegisterComponent },                                   // UC-01
+  { path: 'verify-email', component: VerifyEmailComponent },
   { path: 'targets', component: TargetsComponent, canActivate: [authGuard] },
   { path: 'targets/new', component: TargetFormComponent, canActivate: [authGuard] },    // UC-02
   { path: 'targets/:id/edit', component: TargetFormComponent, canActivate: [authGuard] },

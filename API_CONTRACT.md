@@ -27,11 +27,18 @@ Until the backend has these endpoints, the frontend runs on a built-in fake back
 
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| POST | `/auth/register` | `{ name, email, password }` | `User` |
+| POST | `/auth/register` | `{ name, email, password }` | `{ user: User }` |
+| POST | `/auth/verify-email` | `{ email, code }` | 204 |
+| POST | `/auth/resend-verification` | `{ email }` | `{}` |
 | POST | `/auth/login` | `{ email, password }` | `{ token, user: User }` |
 
 Field errors used by the form: `name`, `email`, `password`. Duplicate email → 409 with `fields.email`.
 Passwords are stored with a salted hash (NFR-02).
+
+Email verification: `register` creates the account with `emailVerified: false` and emails a 6-digit code
+(valid for 10 minutes). `verify-email` returns 400 with a `message` for a wrong or expired code.
+`login` for an unverified account returns 403 with `fields.emailUnverified: "true"`; the frontend then
+opens the verification screen. The backend never returns the code itself (`demoCode` exists only in the mock).
 
 ## UC-02 Register Target LLM (FR-04 to FR-09)
 

@@ -5,8 +5,8 @@ import { catchError } from 'rxjs/operators';
 import { Api, ApiError } from './api';
 import { APP_CONFIG } from './config';
 import {
-  BrainConfig, Catalog, ConnectionResult, ProfileInput, Report, ScanConfig, ScanRun,
-  Session, Target, TargetInput, TargetProfile, TestSuggestion, User,
+  BrainConfig, Catalog, ConnectionResult, ProfileInput, RegisterResult, Report, ScanConfig, ScanRun,
+  Session, Target, TargetInput, TargetProfile, TestSuggestion, VerificationInfo,
 } from './models';
 
 /**
@@ -27,7 +27,13 @@ export class HttpApi extends Api {
     }));
 
   register(name: string, email: string, password: string) {
-    return this.handle(this.http.post<User>(`${this.base}/auth/register`, { name, email, password }));
+    return this.handle(this.http.post<RegisterResult>(`${this.base}/auth/register`, { name, email, password }));
+  }
+  verifyEmail(email: string, code: string) {
+    return this.handle(this.http.post<void>(`${this.base}/auth/verify-email`, { email, code }));
+  }
+  resendVerification(email: string) {
+    return this.handle(this.http.post<VerificationInfo>(`${this.base}/auth/resend-verification`, { email }));
   }
   login(email: string, password: string) {
     return this.handle(this.http.post<Session>(`${this.base}/auth/login`, { email, password }));

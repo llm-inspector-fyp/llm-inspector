@@ -47,6 +47,7 @@ To connect the real backend, open `frontend/src/app/core/config.ts` and set `use
 |---|---|---|
 | Landing page | `/` | Public home page |
 | Register | `/register` | UC-01 Register User |
+| Verify email | `/verify-email` | UC-01: 6-digit code sent by email |
 | Login | `/login` | UC-01 (FR-02) |
 | Targets | `/targets` | Home: list of registered targets |
 | Register target | `/targets/new` | UC-02 Register Target LLM |

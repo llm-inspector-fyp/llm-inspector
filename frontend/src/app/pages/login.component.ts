@@ -60,7 +60,15 @@ export class LoginComponent {
     this.busy.set(true);
     this.api.login(this.email, this.password).subscribe({
       next: session => { this.auth.startSession(session); this.router.navigate(['/targets']); },
-      error: (e: ApiError) => { this.busy.set(false); this.error.set(e.message); },
+      error: (e: ApiError) => {
+        this.busy.set(false);
+        if (e.fields?.['emailUnverified']) {
+          // the account exists but its email is not verified yet
+          this.router.navigate(['/verify-email'], { queryParams: { email: this.email }, state: { demoCode: e.fields['demoCode'] } });
+          return;
+        }
+        this.error.set(e.message);
+      },
     });
   }
 }

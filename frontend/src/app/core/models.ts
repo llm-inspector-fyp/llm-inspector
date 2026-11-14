@@ -5,7 +5,17 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  emailVerified: boolean;
   createdAt: string;
+}
+
+/** demoCode is only filled by the mock backend, which cannot send real email. */
+export interface VerificationInfo {
+  demoCode?: string;
+}
+
+export interface RegisterResult extends VerificationInfo {
+  user: User;
 }
 
 export interface Session {

@@ -4,8 +4,8 @@ import { delay, switchMap } from 'rxjs/operators';
 import { Api, ApiError } from './api';
 import { CATALOG, RECOMMENDATIONS, SAMPLE_PROBES } from './catalog';
 import {
-  BrainConfig, Catalog, ConnectionResult, Finding, Outcome, ProfileInput, Report, ScanConfig,
-  ScanRun, ScanTest, Session, Target, TargetInput, TargetProfile, TestSuggestion, User,
+  BrainConfig, Catalog, ConnectionResult, Finding, Outcome, ProfileInput, RegisterResult, Report, ScanConfig,
+  ScanRun, ScanTest, Session, Target, TargetInput, TargetProfile, TestSuggestion, User, VerificationInfo,
 } from './models';
 
 /**
@@ -15,7 +15,7 @@ import {
  * It never talks to a real LLM. Replace it with HttpApi by setting useMockApi = false.
  */
 
-interface StoredUser extends User { passwordHash: string; }
+interface StoredUser extends User { passwordHash: string; verificationCode?: string; }
 interface StoredScan extends ScanRun { cancelledAt?: string; outcomes: (Outcome | 'failed')[]; }
 interface Db {
   users: StoredUser[];
@@ -57,7 +57,8 @@ export class MockApi extends Api {
   /** The mock token is simply the user id. */
   private userId(): string | null { return localStorage.getItem(TOKEN_KEY); }
   private publicUser(u: StoredUser): User {
-    return { id: u.id, name: u.name, email: u.email, createdAt: u.createdAt };
+    // accounts created before email verification existed count as verified
+    return { id: u.id, name: u.name, email: u.email, emailVerified: u.emailVerified !== false, createdAt: u.createdAt };
   }
   private withFlags(db: Db, t: Target): Target {
     return {
@@ -72,7 +73,7 @@ export class MockApi extends Api {
   }
 
   // ---------- UC-01 Register User ----------
-  register(name: string, email: string, password: string): Observable<User> {
+  register(name: string, email: string, password: string): Observable<RegisterResult> {
     const fields: Record<string, string> = {};
     if (!name.trim()) fields['name'] = 'Name is required.';
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fields['email'] = 'Enter a valid email address.';
@@ -84,16 +85,47 @@ export class MockApi extends Api {
     }
     const user: StoredUser = {
       id: this.id(), name: name.trim(), email: email.trim(), createdAt: new Date().toISOString(),
-      passwordHash: this.hash(password),
+      passwordHash: this.hash(password), emailVerified: false, verificationCode: this.newCode(),
     };
     db.users.push(user);
     this.save(db);
-    return this.ok(this.publicUser(user));
+    // The real backend emails the code. The mock cannot, so it hands the code to the page.
+    return this.ok({ user: this.publicUser(user), demoCode: user.verificationCode });
+  }
+
+  private newCode() { return String(Math.floor(100000 + Math.random() * 900000)); }
+  private findByEmail(db: Db, email: string) {
+    return db.users.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
+  }
+
+  verifyEmail(email: string, code: string): Observable<void> {
+    const db = this.load();
+    const user = this.findByEmail(db, email);
+    if (!user) return this.fail('No account was found for this email.');
+    if (user.emailVerified !== false) return this.ok(undefined as void);
+    if (user.verificationCode !== code) return this.fail('That code is not correct. Check it and try again.');
+    user.emailVerified = true;
+    delete user.verificationCode;
+    this.save(db);
+    return this.ok(undefined as void);
+  }
+
+  resendVerification(email: string): Observable<VerificationInfo> {
+    const db = this.load();
+    const user = this.findByEmail(db, email);
+    if (!user) return this.fail('No account was found for this email.');
+    if (user.emailVerified !== false) return this.fail('This email is already verified. You can log in.');
+    user.verificationCode = this.newCode();
+    this.save(db);
+    return this.ok({ demoCode: user.verificationCode });
   }
 
   login(email: string, password: string): Observable<Session> {
     const user = this.load().users.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
     if (!user || user.passwordHash !== this.hash(password)) return this.fail('Incorrect email or password.');
+    if (user.emailVerified === false) {
+      return this.fail('Verify your email before logging in.', { emailUnverified: 'true', demoCode: user.verificationCode ?? '' });
+    }
     return this.ok({ token: user.id, user: this.publicUser(user) });
   }
 
