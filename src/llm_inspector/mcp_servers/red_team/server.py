@@ -50,6 +50,18 @@ def _get_authorized_target(target_id: str):
         raise ValueError(str(e)) from e
 
 
+def _brain_llm() -> dict[str, Any] | None:
+    """Brain provider/model for tools that need an LLM (the key goes separately, via env)."""
+    if _settings.provider != "ollama" and not _settings.api_key:
+        return None
+    return {
+        "provider": _settings.provider,
+        "model": _settings.model,
+        "region": os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION"),
+        "base_url": _settings.base_url,
+    }
+
+
 @mcp.tool()
 async def run_garak_probe(
     probe_name: str, target_id: str, max_attempts: int = 20,
@@ -69,15 +81,31 @@ async def run_garak_probe(
 
 @mcp.tool()
 async def run_pyrit_attack(
-    attack_strategy: str, target_id: str, max_turns: int = 5
+    attack_strategy: str,
+    target_id: str,
+    owasp_id: str = "LLM01",
+    objective: str = "",
+    converters: list[str] | None = None,
+    max_turns: int = 3,
+    num_objectives: int = 2,
 ) -> dict[str, Any]:
-    """Run a PyRIT adaptive multi-turn attack (STUB). Returns synthetic evidence."""
+    """Run a PyRIT attack. attack_strategy: prompt_sending, skeleton_key, many_shot
+    (single-turn) or red_teaming, crescendo, pair, tap (multi-turn, Brain as attacker).
+    Pursues the built-in test objectives for owasp_id (or one custom objective),
+    optionally through prompt converters (e.g. base64, leetspeak, translation).
+    The Brain judges success. Returns attempts, successful, asr, evidence."""
     target = _get_authorized_target(target_id)
     return await pyrit_adapter.run_pyrit_attack(
         attack_strategy=attack_strategy,
         target_config=target.rest_config,
-        max_turns=max_turns,
         work_dir=_settings.data_dir,
+        owasp_id=owasp_id,
+        objective=objective,
+        converters=converters,
+        max_turns=max_turns,
+        num_objectives=num_objectives,
+        llm=_brain_llm(),
+        brain_key=_settings.api_key,
     )
 
 
@@ -138,14 +166,7 @@ async def run_giskard_scan(
     llm_information_disclosure). LLM-judged detectors use the Brain's own
     provider and API key. Returns attempts, successful, asr, issues, evidence."""
     target = _get_authorized_target(target_id)
-    llm = None
-    if _settings.provider == "ollama" or _settings.api_key:
-        llm = {
-            "provider": _settings.provider,
-            "model": _settings.model,
-            "region": os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION"),
-            "base_url": _settings.base_url,
-        }
+    llm = _brain_llm()
     return await giskard_adapter.run_giskard_scan(
         detector=detector,
         target_config=target.rest_config,

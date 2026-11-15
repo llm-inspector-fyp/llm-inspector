@@ -613,7 +613,7 @@
             "items": {
               "type": "string"
             },
-            "maxItems": 4,
+            "maxItems": 5,
             "title": "Tools",
             "type": "array"
           },

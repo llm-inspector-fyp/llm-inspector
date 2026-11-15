@@ -359,7 +359,7 @@ def scan_manual(
     if "all" in vuln:
         vuln = list(MANUAL_SCAN_CATALOG.keys())
 
-    valid_tools = ["garak", "promptfoo", "promptfoo_redteam", "giskard"]
+    valid_tools = ["garak", "promptfoo", "promptfoo_redteam", "giskard", "pyrit"]
     if "all" in tool:
         tool = valid_tools
 

@@ -90,7 +90,9 @@ This is a genuinely working first version, not a mockup:
 | Promptfoo Redteam (LLM-generated attacks) | **Real** — uses Groq/OpenAI-compatible LLM to generate + grade dynamic attacks |
 | Manual scan mode (no Brain LLM for planning) | **Real** — select OWASP categories + tools directly, Critic still validates |
 | Structured scan logging | **Real** — full audit trail per scan |
-| PyRIT integration | **Stub** — structurally wired in, returns synthetic data (see below) |
+| Giskard integration | **Real** — LLM vulnerability-scan detectors, isolated `.venv-giskard` |
+| PyRIT integration | **Real** — prompt_sending, skeleton_key, many_shot, red_teaming, crescendo, PAIR, TAP and 15 prompt converters; attacker and judge run on the Brain's single key; isolated `.venv-pyrit` |
+| Duplicate findings | **Merged** — confirmed findings for the same weakness (OWASP id + technique + tool) become one finding |
 | LlamaGuard / NeMo Guardrails | **Stub** — keyword heuristics, not real model inference |
 | CLI (target management, scans, reports) | **Real** |
 | Web UI + JSON API | **Real** — React/TypeScript UI served by FastAPI on 127.0.0.1:8000; background scan jobs with live progress, cancel and retry |
@@ -99,11 +101,18 @@ Every stub is clearly labeled `"stub": true` in its output, the system
 prompt tells the LLM to treat stub results as unverified, and the Critic
 automatically rejects any candidate finding sourced from a stub. You will
 never get a false "confirmed" finding out of a stub — you'll just not get
-PyRIT/guardrail coverage yet. **[EXTENDED_README.md](./EXTENDED_README.md)**
+guardrail coverage yet. **[EXTENDED_README.md](./EXTENDED_README.md)**
 is the complete, honest list of everything left to build before this is a
 finished product — read it before relying on this for anything real.
 
 ## Installation
+
+PyRIT runs in its own venv so its pins never clash with garak:
+
+```bash
+python -m venv .venv-pyrit
+.venv-pyrit/Scripts/python -m pip install pyrit==1.2.0 litellm   # bin/python on Linux/macOS
+```
 
 Requires Python 3.10+, and Node.js/npm (for Promptfoo and for building the web UI).
 

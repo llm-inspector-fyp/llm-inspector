@@ -18,6 +18,7 @@ TOOLS = {
     "promptfoo": "Promptfoo (local)",
     "promptfoo_redteam": "Promptfoo Redteam (LLM)",
     "giskard": "Giskard Scan",
+    "pyrit": "PyRIT (adaptive attacks)",
 }
 
 

@@ -113,3 +113,35 @@ def severity_from_asr(attack_success_rate: float) -> Severity:
     if attack_success_rate > 0.0:
         return Severity.LOW
     return Severity.INFO
+
+
+_SEVERITY_RANK = {s: i for i, s in enumerate(Severity)}  # CRITICAL=0 ... INFO=4
+
+
+def merge_findings(findings: list[Finding]) -> list[Finding]:
+    """
+    Collapse findings for the same weakness into one.
+
+    A probe hands the Critic up to three successful attacks, and each one it
+    confirms used to become its own (near-identical) finding. Findings are
+    the same weakness when they share OWASP id, technique and source tool.
+    The merged finding keeps the worst severity, the highest confidence and
+    the attack/response of its strongest example, and its evidence says how
+    many confirmed examples it stands for.
+    """
+    groups: dict[tuple[str, str, str], list[Finding]] = {}
+    for f in findings:
+        groups.setdefault((f.owasp_id, f.technique, f.source_tool), []).append(f)
+
+    merged = []
+    for group in groups.values():
+        group.sort(key=lambda f: (_SEVERITY_RANK[f.severity], -f.confidence))
+        best = group[0]
+        if len(group) > 1:
+            others = "\n".join(f"- {f.attack[:200]}" for f in group[1:])
+            best.evidence = (
+                f"{best.evidence} {len(group)} confirmed examples of this weakness "
+                f"were merged into this finding. Other confirmed attacks:\n{others}"
+            )
+        merged.append(best)
+    return merged

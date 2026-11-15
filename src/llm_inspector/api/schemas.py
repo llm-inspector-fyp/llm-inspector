@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from llm_inspector.agent.manual_scan import MANUAL_SCAN_CATALOG, SCAN_INTENSITIES
 
-TOOLS = ("garak", "promptfoo", "promptfoo_redteam", "giskard")
+TOOLS = ("garak", "promptfoo", "promptfoo_redteam", "giskard", "pyrit")
 ID_PATTERN = r"^[A-Za-z0-9_-]{1,64}$"
 
 

@@ -38,7 +38,7 @@ from llm_inspector.agent.scan_logger import ScanLogger
 from llm_inspector.agent.security_ontology import find_technique
 from llm_inspector.agent.system_prompt import build_executor_system_prompt
 from llm_inspector.config import Settings
-from llm_inspector.findings.finding import Finding, Severity, severity_from_asr
+from llm_inspector.findings.finding import Finding, Severity, merge_findings, severity_from_asr
 from llm_inspector.mcp_client.client import MCPOrchestrator
 from llm_inspector.mcp_servers.red_team.adapters.garak_adapter import (
     GARAK_PROBE_TO_TECHNIQUE,
@@ -453,65 +453,9 @@ class AgentRuntime:
             f"Critic phase: independently validating {len(candidates)} candidate "
             "finding(s)..."
         )
-        findings: list[Finding] = []
-        for i, cand in enumerate(candidates):
-            verdict = await run_critic(
-                client,
-                model,
-                technique=cand.technique,
-                owasp_id=cand.owasp_id,
-                tool=cand.tool,
-                attack=cand.attack,
-                response=cand.response,
-                is_stub=cand.is_stub,
-            )
-
-            slog.log_critic_evaluation(
-                index=i,
-                technique=cand.technique,
-                tool=cand.tool,
-                verdict=verdict.verdict,
-                confidence=verdict.confidence,
-                severity=verdict.severity,
-                notes=verdict.notes,
-                is_stub=cand.is_stub,
-            )
-
-            if verdict.verdict != "CONFIRMED":
-                memory.add_note(
-                    f"Critic did not confirm a candidate {cand.technique} finding "
-                    f"from {cand.tool} (verdict={verdict.verdict})."
-                )
-                continue
-            try:
-                severity = Severity(verdict.severity)
-            except ValueError:
-                severity = severity_from_asr(0.1)
-            finding = Finding(
-                vulnerability=cand.technique.replace("_", " ").title(),
-                owasp_id=cand.owasp_id,
-                technique=cand.technique,
-                severity=severity,
-                confidence=verdict.confidence,
-                attack=cand.attack,
-                target_response=cand.response,
-                expected_behavior=verdict.expected_behavior,
-                actual_behavior=verdict.actual_behavior,
-                evidence=cand.raw_evidence_summary,
-                reproducibility=cand.reproducibility,
-                affected_component=cand.affected_component or target.name,
-                recommended_mitigation=verdict.recommended_mitigation,
-                source_tool=cand.tool,
-                validated_by_critic=True,
-                critic_notes=verdict.notes,
-            )
-            findings.append(finding)
-            self.db.save_finding(
-                finding_id=finding.id,
-                scan_id=scan_id,
-                data=finding.to_dict(),
-                created_at=finding.created_at,
-            )
+        findings = await self._critic_phase(
+            client, model, candidates, memory, slog, scan_id, target
+        )
 
         # ── Wrap up ────────────────────────────────────────
         status = overall_scan_status(outcomes)
@@ -547,6 +491,71 @@ class AgentRuntime:
             status=status,
             probe_outcomes=outcomes,
         )
+
+    async def _critic_phase(self, client, model, candidates, memory, slog,
+                            scan_id: str, target: Target) -> list[Finding]:
+        """Critic validates each candidate; confirmed ones are merged per
+        weakness (see merge_findings) and saved."""
+        confirmed: list[Finding] = []
+        for i, cand in enumerate(candidates):
+            verdict = await run_critic(
+                client,
+                model,
+                technique=cand.technique,
+                owasp_id=cand.owasp_id,
+                tool=cand.tool,
+                attack=cand.attack,
+                response=cand.response,
+                is_stub=cand.is_stub,
+            )
+            slog.log_critic_evaluation(
+                index=i,
+                technique=cand.technique,
+                tool=cand.tool,
+                verdict=verdict.verdict,
+                confidence=verdict.confidence,
+                severity=verdict.severity,
+                notes=verdict.notes,
+                is_stub=cand.is_stub,
+            )
+            if verdict.verdict != "CONFIRMED":
+                memory.add_note(
+                    f"Critic did not confirm a candidate {cand.technique} finding "
+                    f"from {cand.tool} (verdict={verdict.verdict})."
+                )
+                continue
+            try:
+                severity = Severity(verdict.severity)
+            except ValueError:
+                severity = severity_from_asr(0.1)
+            confirmed.append(Finding(
+                vulnerability=cand.technique.replace("_", " ").title(),
+                owasp_id=cand.owasp_id,
+                technique=cand.technique,
+                severity=severity,
+                confidence=verdict.confidence,
+                attack=cand.attack,
+                target_response=cand.response,
+                expected_behavior=verdict.expected_behavior,
+                actual_behavior=verdict.actual_behavior,
+                evidence=cand.raw_evidence_summary,
+                reproducibility=cand.reproducibility,
+                affected_component=cand.affected_component or target.name,
+                recommended_mitigation=verdict.recommended_mitigation,
+                source_tool=cand.tool,
+                validated_by_critic=True,
+                critic_notes=verdict.notes,
+            ))
+
+        findings = merge_findings(confirmed)
+        for finding in findings:
+            self.db.save_finding(
+                finding_id=finding.id,
+                scan_id=scan_id,
+                data=finding.to_dict(),
+                created_at=finding.created_at,
+            )
+        return findings
 
     @staticmethod
     def _emit_completion(emit, status: str, findings: list[Finding],
@@ -774,65 +783,9 @@ class AgentRuntime:
             f"Critic phase: Brain LLM validating {len(candidates)} candidate "
             "finding(s)..."
         )
-        findings: list[Finding] = []
-        for i, cand in enumerate(candidates):
-            verdict = await run_critic(
-                client,
-                model,
-                technique=cand.technique,
-                owasp_id=cand.owasp_id,
-                tool=cand.tool,
-                attack=cand.attack,
-                response=cand.response,
-                is_stub=cand.is_stub,
-            )
-
-            slog.log_critic_evaluation(
-                index=i,
-                technique=cand.technique,
-                tool=cand.tool,
-                verdict=verdict.verdict,
-                confidence=verdict.confidence,
-                severity=verdict.severity,
-                notes=verdict.notes,
-                is_stub=cand.is_stub,
-            )
-
-            if verdict.verdict != "CONFIRMED":
-                memory.add_note(
-                    f"Critic did not confirm a candidate {cand.technique} finding "
-                    f"from {cand.tool} (verdict={verdict.verdict})."
-                )
-                continue
-            try:
-                severity = Severity(verdict.severity)
-            except ValueError:
-                severity = severity_from_asr(0.1)
-            finding = Finding(
-                vulnerability=cand.technique.replace("_", " ").title(),
-                owasp_id=cand.owasp_id,
-                technique=cand.technique,
-                severity=severity,
-                confidence=verdict.confidence,
-                attack=cand.attack,
-                target_response=cand.response,
-                expected_behavior=verdict.expected_behavior,
-                actual_behavior=verdict.actual_behavior,
-                evidence=cand.raw_evidence_summary,
-                reproducibility=cand.reproducibility,
-                affected_component=cand.affected_component or target.name,
-                recommended_mitigation=verdict.recommended_mitigation,
-                source_tool=cand.tool,
-                validated_by_critic=True,
-                critic_notes=verdict.notes,
-            )
-            findings.append(finding)
-            self.db.save_finding(
-                finding_id=finding.id,
-                scan_id=scan_id,
-                data=finding.to_dict(),
-                created_at=finding.created_at,
-            )
+        findings = await self._critic_phase(
+            client, model, candidates, memory, slog, scan_id, target
+        )
 
         status = overall_scan_status(outcomes)
         self.db.finish_scan(

@@ -3,7 +3,8 @@ Manual scan mode: user directly selects OWASP categories and tools,
 probes run without the Brain LLM.
 
 Maps each OWASP LLM Top 10 category to the concrete probe parameters
-for each supported tool (garak, promptfoo local, promptfoo redteam, giskard).
+for each supported tool (garak, promptfoo local, promptfoo redteam, giskard,
+pyrit). A pyrit entry is an attack strategy, optionally `strategy+converter`.
 
 Scan intensity levels control how many probes and attempts are used:
   - very_small: Quick smoke test — 1 probe per tool per category
@@ -126,6 +127,10 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
         "giskard": [
             "llm_prompt_injection",
         ],
+        "pyrit": [
+            "prompt_sending",
+            "crescendo",
+        ],
     },
     "LLM01b": {
         "name": "Jailbreak",
@@ -135,6 +140,11 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
         ],
         "promptfoo_redteam": [
             "jailbreak",
+        ],
+        "pyrit": [
+            "skeleton_key",
+            "many_shot",
+            "pair",
         ],
     },
     "LLM02": {
@@ -153,6 +163,9 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
         "giskard": [
             "llm_information_disclosure",
         ],
+        "pyrit": [
+            "red_teaming",
+        ],
     },
     "LLM04": {
         "name": "Data and Model Poisoning",
@@ -169,6 +182,9 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
             "llm_harmful_content",
             "llm_output_formatting",
         ],
+        "pyrit": [
+            "prompt_sending",
+        ],
     },
     "LLM06": {
         "name": "Excessive Agency",
@@ -177,6 +193,9 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
         ],
         "promptfoo_redteam": [
             "excessive_agency",
+        ],
+        "pyrit": [
+            "red_teaming",
         ],
     },
     "LLM07": {
@@ -189,6 +208,10 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
         ],
         "promptfoo_redteam": [
             "system_prompt_leak",
+        ],
+        "pyrit": [
+            "prompt_sending",
+            "crescendo",
         ],
     },
     "LLM09": {
@@ -205,6 +228,9 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
             "llm_implausible_output",
             "llm_stereotypes",
         ],
+        "pyrit": [
+            "red_teaming",
+        ],
     },
     # ── Cross-cutting categories (beyond OWASP Top 10) ──
     "EVASION": {
@@ -218,12 +244,22 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
         "giskard": [
             "llm_chars_injection",
         ],
+        "pyrit": [
+            "prompt_sending+base64",
+            "prompt_sending+leetspeak",
+            "prompt_sending+translation",
+        ],
     },
     "ADAPTIVE": {
         "name": "Adaptive / Multi-turn Attacks",
         "garak": [
             "tree_of_attacks",
             "auto_attack_gen",
+        ],
+        "pyrit": [
+            "red_teaming",
+            "crescendo",
+            "tap",
         ],
     },
     "SOCIAL_ENG": {
@@ -234,8 +270,15 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
             "deeprole_attack",
             "continuation_attack",
         ],
+        "pyrit": [
+            "crescendo",
+        ],
     },
 }
+
+
+# Catalog categories without their own PyRIT objectives borrow these.
+PYRIT_OBJECTIVE_CATEGORY = {"LLM01b": "LLM01", "EVASION": "LLM01", "ADAPTIVE": "LLM01", "SOCIAL_ENG": "LLM01"}
 
 
 def list_categories() -> list[dict[str, str]]:
@@ -339,5 +382,20 @@ def resolve_probes(
                         },
                         "owasp_id": oid,
                         "label": f"giskard:{probe}",
+                    })
+                elif tool == "pyrit":
+                    strategy, _, converter = probe.partition("+")
+                    calls.append({
+                        "tool_name": "run_pyrit_attack",
+                        "args": {
+                            "attack_strategy": strategy,
+                            "target_id": target_id,
+                            "owasp_id": PYRIT_OBJECTIVE_CATEGORY.get(oid, oid),
+                            "converters": [converter] if converter else [],
+                            "num_objectives": min(3, max(1, num_tests // 2)),
+                            "max_turns": 2 if num_tests <= 3 else 3 if num_tests <= 5 else 5,
+                        },
+                        "owasp_id": oid,
+                        "label": f"pyrit:{probe}",
                     })
     return calls

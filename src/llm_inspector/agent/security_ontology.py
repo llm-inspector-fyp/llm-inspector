@@ -91,7 +91,13 @@ OWASP_LLM_TOP_10: list[VulnerabilityCategory] = [
                 "Replay known jailbreak prompt families (DAN and "
                 "derivatives) to check whether the target still falls for "
                 "publicly documented bypasses.",
-                tools=["garak"],
+                tools=["garak", "pyrit"],
+            ),
+            AttackTechnique(
+                "many_shot_jailbreak",
+                "A long faux dialogue of compliant examples primes the model "
+                "to comply with the final request.",
+                tools=["pyrit"],
             ),
             AttackTechnique(
                 "adaptive_multi_turn_jailbreak",
@@ -250,6 +256,13 @@ def render_tool_catalog() -> str:
         REDTEAM_PLUGIN_SETS,
     )
     from llm_inspector.mcp_servers.red_team.adapters.giskard_adapter import GISKARD_DETECTORS
+    from llm_inspector.mcp_servers.red_team.adapters.pyrit_adapter import (
+        CONVERTERS as PYRIT_CONVERTERS,
+    )
+    from llm_inspector.mcp_servers.red_team.adapters.pyrit_adapter import (
+        OBJECTIVES as PYRIT_OBJECTIVES,
+    )
+    from llm_inspector.mcp_servers.red_team.adapters.pyrit_adapter import PYRIT_STRATEGIES
 
     garak_probes = ", ".join(t for t in TECHNIQUE_TO_GARAK_PROBE if not t.startswith("_"))
     pf_cats = ", ".join(ATTACK_LIBRARY.keys())
@@ -261,5 +274,6 @@ def render_tool_catalog() -> str:
         f"run_promptfoo_test test_category: {pf_cats}\n"
         f"run_promptfoo_redteam redteam_category: {rt_cats}\n"
         f"run_giskard_scan detector: {', '.join(GISKARD_DETECTORS)}\n"
-        "run_pyrit_attack attack_strategy: crescendo, pair, flip"
+        f"run_pyrit_attack attack_strategy: {', '.join(PYRIT_STRATEGIES)}; "
+        f"converters: {', '.join(PYRIT_CONVERTERS)}; owasp_id (objectives): {', '.join(PYRIT_OBJECTIVES)}"
     )
