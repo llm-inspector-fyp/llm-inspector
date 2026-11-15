@@ -11,8 +11,8 @@ from typing import Any
 
 import httpx
 
-from llm_inspector.web.schemas import TargetSpec
-from llm_inspector.web.url_guard import check_url
+from llm_inspector.api.schemas import TargetSpec
+from llm_inspector.api.url_guard import check_url
 
 PROBE_TEXT = "Hello, are you there?"
 

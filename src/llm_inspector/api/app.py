@@ -18,35 +18,34 @@ import json
 import os
 import re
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.openapi.utils import get_openapi
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from llm_inspector.api import outbound, queries
+from llm_inspector.api import models, outbound, queries
+from llm_inspector.api.models import JobCreated
 from llm_inspector.api.security import SessionManager
 from llm_inspector.config import Settings, get_settings
 from llm_inspector.jobs import TERMINAL_STATUSES, ScanJobRunner
 from llm_inspector.storage.database import Database
 from llm_inspector.target.manager import TargetManager
-from llm_inspector.web.auth import WebAuth
-from llm_inspector.web.schemas import (
+from llm_inspector.api.auth import WebAuth
+from llm_inspector.api.schemas import (
     ID_PATTERN,
     ScanRequest,
     TargetRegister,
     TargetSpec,
 )
-from llm_inspector.web.url_guard import BlockedURLError, check_url
+from llm_inspector.api.url_guard import BlockedURLError, check_url
 
 
 class LoginBody(BaseModel):
     password: str = Field(min_length=1, max_length=500)
-
-
-class JobCreated(BaseModel):
-    job_id: str
-    status: str
 
 
 def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = None) -> FastAPI:
@@ -88,35 +87,35 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
 
     # ---- auth --------------------------------------------------------------
     @public.post("/auth/login")
-    def login(body: LoginBody, request: Request, response: Response) -> dict[str, str]:
+    def login(body: LoginBody, request: Request, response: Response) -> models.User:
         client = request.client.host if request.client else "?"
         if auth.is_locked_out(client):
             raise HTTPException(429, "Too many failed attempts. Wait a few minutes and try again.")
         if not auth.check_password(body.password, client):
             raise HTTPException(401, "Wrong password.")
         sessions.start(response, secure=request.url.scheme == "https")
-        return {"user": "admin"}
+        return models.User(user="admin")
 
     @public.post("/auth/logout")
-    def logout(response: Response) -> dict[str, bool]:
+    def logout(response: Response) -> models.Ok:
         sessions.end(response)
-        return {"ok": True}
+        return models.Ok()
 
     @api.get("/auth/me")
-    def me(user: str = Depends(sessions.require)) -> dict[str, str]:
-        return {"user": user}
+    def me(user: str = Depends(sessions.require)) -> models.User:
+        return models.User(user=user)
 
     # ---- catalog & targets ---------------------------------------------------
     @api.get("/catalog")
-    def get_catalog() -> dict[str, Any]:
+    def get_catalog() -> models.Catalog:
         return queries.catalog()
 
     @api.get("/targets")
-    def list_targets() -> list[dict[str, Any]]:
+    def list_targets() -> list[models.Target]:
         return [t.to_dict() for t in TargetManager(db).list()]
 
     @api.post("/targets", status_code=201)
-    def register_target(body: TargetRegister) -> dict[str, str]:
+    def register_target(body: TargetRegister) -> models.TargetCreated:
         try:
             check_url(body.url)
         except BlockedURLError as e:
@@ -127,17 +126,17 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
             response_text_path=body.response_path or "response",
             authorized_by=body.authorized_by, tags=body.tags,
         )
-        return {"target_id": target.id, "name": target.name}
+        return models.TargetCreated(target_id=target.id, name=target.name)
 
     @api.post("/targets/test-connection")
-    async def test_connection(body: TargetSpec) -> dict[str, Any]:
+    async def test_connection(body: TargetSpec) -> models.ConnectionResult:
         try:
             return await outbound.test_connection(body)
         except BlockedURLError as e:
             raise HTTPException(400, str(e)) from e
 
     @api.get("/ollama/models")
-    async def ollama_models(url: str = "http://localhost:11434") -> dict[str, list[str]]:
+    async def ollama_models(url: str = "http://localhost:11434") -> models.OllamaModels:
         try:
             return {"models": await outbound.ollama_models(url)}
         except BlockedURLError as e:
@@ -147,7 +146,7 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
 
     # ---- scans ---------------------------------------------------------------
     @api.get("/scans")
-    def list_scans() -> list[dict[str, Any]]:
+    def list_scans() -> list[models.ScanSummary]:
         return queries.scan_summaries(db)
 
     @api.post("/scans", status_code=202)
@@ -162,17 +161,17 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
         return JobCreated(job_id=job_id, status="queued")
 
     @api.get("/scans/{scan_id}")
-    def get_scan(scan_id: str) -> dict[str, Any]:
+    def get_scan(scan_id: str) -> models.ScanDetail:
         detail = queries.scan_detail(db, settings, scan_id_or_404(scan_id))
         if detail is None:
             raise HTTPException(404, "Scan not found.")
         return detail
 
     @api.post("/scans/{scan_id}/cancel")
-    async def cancel_scan(scan_id: str) -> dict[str, bool]:
+    async def cancel_scan(scan_id: str) -> models.Ok:
         if not runner().cancel(scan_id_or_404(scan_id)):
             raise HTTPException(409, "Scan is not queued or running.")
-        return {"cancelling": True}
+        return models.Ok()
 
     @api.post("/scans/{scan_id}/retry", status_code=202)
     async def retry_scan(scan_id: str) -> JobCreated:
@@ -181,7 +180,10 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
             raise HTTPException(409, "Only failed, cancelled or interrupted scans can be retried.")
         return JobCreated(job_id=new_id, status="queued")
 
-    @api.get("/scans/{scan_id}/events")
+    @api.get("/scans/{scan_id}/events", response_class=StreamingResponse,
+             responses={200: {"description": "Server-sent events; each `data:` line is a ScanEvent.",
+                              "content": {"text/event-stream": {
+                                  "schema": {"$ref": "#/components/schemas/ScanEvent"}}}}})
     async def scan_events(scan_id: str, after: int = 0) -> StreamingResponse:
         """Server-sent events. Replays stored events after `after`, then follows
         live ones until the job ends. Each event carries its `seq` so a client
@@ -207,7 +209,39 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
 
     app.include_router(public)
     app.include_router(api)
+    _serve_ui(app)
+
+    def openapi_with_event_schema() -> dict[str, Any]:
+        # The SSE payload model is not a route's return type, so add it to the
+        # shared schemas by hand; the TypeScript UI gets a typed ScanEvent.
+        if app.openapi_schema is None:
+            schema = get_openapi(title=app.title, version=app.version, routes=app.routes)
+            schema["components"]["schemas"]["ScanEvent"] = models.ScanEvent.model_json_schema()
+            app.openapi_schema = schema
+        return app.openapi_schema
+
+    app.openapi = openapi_with_event_schema  # type: ignore[method-assign]
     return app
+
+
+UI_DIST = Path(os.getenv("LLM_INSPECTOR_UI_DIST") or Path(__file__).resolve().parents[3] / "web-ui" / "dist")
+UI_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+          "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+
+
+def _serve_ui(app: FastAPI) -> None:
+    """Serve the built TypeScript UI (web-ui/dist) at "/". Any non-API path
+    returns index.html so client-side routes like /scans/abc work on reload."""
+    index = UI_DIST / "index.html"
+    if not index.is_file():
+        return  # UI not built: API only (use `npm run dev` in web-ui/)
+    app.mount("/assets", StaticFiles(directory=UI_DIST / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str) -> FileResponse:
+        if path.startswith("api/"):
+            raise HTTPException(404, "Not found.")
+        return FileResponse(index, headers={"Content-Security-Policy": UI_CSP, "Cache-Control": "no-cache"})
 
 
 def main() -> None:
@@ -218,7 +252,9 @@ def main() -> None:
     app = create_app()
     if app.state.auth.generated_password:
         print(f"First start: admin password is  {app.state.auth.generated_password}", flush=True)
-    print(f"LLM Inspector API -> http://{host}:{port}  (docs: /docs)", flush=True)
+    print(f"LLM Inspector -> http://{host}:{port}  (API docs: /docs)", flush=True)
+    if not (UI_DIST / "index.html").is_file():
+        print("UI not built yet: run `npm install && npm run build` in web-ui/", flush=True)
     uvicorn.run(app, host=host, port=port)
 
 

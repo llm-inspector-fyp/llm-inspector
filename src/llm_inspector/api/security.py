@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import HTTPException, Request, Response
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from llm_inspector.web.auth import WebAuth
+from llm_inspector.api.auth import WebAuth
 
 COOKIE = "li_session"
 MAX_AGE_S = 12 * 3600

@@ -40,3 +40,36 @@ jobs:
       - name: Dependency audit (not blocking yet: known garak-pinned CVEs)
         run: pip-audit --skip-editable
         continue-on-error: true
+
+      - name: API contract is up to date
+        # The UI's TypeScript types are generated from the API schema; fail if
+        # someone changed the API without regenerating them.
+        run: |
+          python scripts/export_openapi.py
+          git diff --exit-code web-ui/openapi.json
+
+  web-ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web-ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+
+      - name: Install
+        run: npm ci
+
+      - name: Generated types match the API schema
+        run: |
+          npm run gen:api
+          git diff --exit-code src/api/schema.d.ts
+
+      - name: Type check and build
+        run: npm run build
+

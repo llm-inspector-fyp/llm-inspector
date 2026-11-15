@@ -93,7 +93,7 @@ This is a genuinely working first version, not a mockup:
 | PyRIT integration | **Stub** — structurally wired in, returns synthetic data (see below) |
 | LlamaGuard / NeMo Guardrails | **Stub** — keyword heuristics, not real model inference |
 | CLI (target management, scans, reports) | **Real** |
-| Web UI (scan + target registration) | **Real** — Flask app on localhost:5000 with live SSE logs |
+| Web UI + JSON API | **Real** — React/TypeScript UI served by FastAPI on 127.0.0.1:8000; background scan jobs with live progress, cancel and retry |
 
 Every stub is clearly labeled `"stub": true` in its output, the system
 prompt tells the LLM to treat stub results as unverified, and the Critic
@@ -105,8 +105,7 @@ finished product — read it before relying on this for anything real.
 
 ## Installation
 
-Requires Python 3.10+, and Node.js/npm (for Promptfoo). Flask is included
-for the web UI.
+Requires Python 3.10+, and Node.js/npm (for Promptfoo and for building the web UI).
 
 ```bash
 git clone <this repo>
@@ -206,51 +205,37 @@ llm-inspector scan list
 llm-inspector scan report <scan_id>
 ```
 
-## JSON API
+## Web UI and JSON API
 
-The API is the backend for the upcoming TypeScript UI and for automation (CI
-pipelines, scripts). It runs on `127.0.0.1:8000`; interactive docs are at
-`/docs` and the OpenAPI contract at `/openapi.json`.
+One server runs both the web UI and the JSON API:
 
 ```bash
-llm-inspector-api
+cd web-ui && npm install && npm run build && cd ..   # once, and after UI changes
+llm-inspector-api                                     # http://127.0.0.1:8000
+```
+
+Sign in with the admin password: set `LLM_INSPECTOR_WEB_PASSWORD`, or use the
+one printed on first start (stored only as a hash). The UI has four pages:
+**New scan** (pick categories and tools, or describe the test for the Brain
+LLM), **History**, **Scan detail** (live progress, findings, probe coverage,
+log, report, cancel and retry) and **Add target**.
+
+The API is documented at `/docs`; its OpenAPI schema is the contract the UI's
+TypeScript types are generated from:
+
+```bash
+python scripts/export_openapi.py && (cd web-ui && npm run gen:api)
 ```
 
 Scans run as background jobs: `POST /api/v1/scans` returns a job id at once,
 `GET /api/v1/scans/{id}/events` streams progress (server-sent events, resumable
 with `?after=<seq>`), and `POST /api/v1/scans/{id}/cancel` or `/retry` control
-them. At most `LLM_INSPECTOR_MAX_CONCURRENT_SCANS` (default 2) run at once;
-the rest wait in the queue. Scans that were running when the server stopped
-are marked `interrupted` on the next start and can be retried.
+them. At most `LLM_INSPECTOR_MAX_CONCURRENT_SCANS` (default 2) run at once.
+Scans cut off by a restart are marked `interrupted` and can be retried.
+Scripts and CI can call the API with `Authorization: Bearer $LLM_INSPECTOR_API_TOKEN`.
 
-Sign in with `POST /api/v1/auth/login` (same admin password as the web UI),
-or send `Authorization: Bearer $LLM_INSPECTOR_API_TOKEN` from scripts.
-
-## Web UI
-
-LLM Inspector ships a Flask-based web UI on `127.0.0.1:5000`. It is being
-replaced page by page by a TypeScript UI built on the JSON API above. It
-asks for the admin password: set `LLM_INSPECTOR_WEB_PASSWORD`, or use the one
-printed on first start.
-
-```bash
-llm-inspector-web
-# or:
-python -m llm_inspector.web.app
-```
-
-The web UI provides:
-
-- **Scan page** (`/`): Select a registered target, choose OWASP categories
-  and tools via checkboxes (manual mode) or type a natural-language prompt
-  (brain LLM mode). Add target details to guide promptfoo_redteam attack
-  generation. Live scan logs stream via SSE, and findings display in an
-  expandable results table.
-- **Target registration** (`/target/new`): A step-by-step wizard to register
-  new targets — choose target type (HTTP endpoint or Ollama local),
-  configure connection details (URL, headers, body template, response path),
-  test the connection, and confirm authorization. Ollama targets auto-detect
-  available models.
+For UI development, run `npm run dev` in `web-ui/` (port 5173, proxies `/api`
+to the server on 8000).
 
 ## Manual scan mode
 

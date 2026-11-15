@@ -15,9 +15,7 @@ dependencies = [
     "python-dotenv>=1.0.1",
     "httpx>=0.27.0",
     "PyYAML>=6.0.1",
-    "flask>=3.0.0",
     "requests>=2.31.0",
-    "waitress>=3.0.0",
     "fastapi>=0.115.0",
     "uvicorn>=0.30.0",
     "itsdangerous>=2.2.0",
@@ -42,7 +40,7 @@ dev = [
 
 [project.scripts]
 llm-inspector = "llm_inspector.cli.main:app"
-llm-inspector-web = "llm_inspector.web.app:main"
+llm-inspector-web = "llm_inspector.api.app:main"
 llm-inspector-api = "llm_inspector.api.app:main"
 
 [build-system]

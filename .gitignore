@@ -17,3 +17,7 @@ node_modules/
 reports/
 
 .venv-*/
+
+# TypeScript UI
+web-ui/node_modules/
+web-ui/dist/

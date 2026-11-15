@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 from typing import Optional
 
 import typer
@@ -22,7 +21,6 @@ from rich.table import Table
 from llm_inspector.agent.manual_scan import MANUAL_SCAN_CATALOG, list_categories
 from llm_inspector.agent.runtime import AgentRuntime
 from llm_inspector.config import get_settings
-from llm_inspector.findings.finding import Severity
 from llm_inspector.findings.report_generator import write_reports
 from llm_inspector.storage.database import Database
 from llm_inspector.target.manager import TargetManager, TargetNotAuthorizedError
