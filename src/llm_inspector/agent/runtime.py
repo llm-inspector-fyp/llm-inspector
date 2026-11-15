@@ -254,6 +254,7 @@ class AgentRuntime:
         api_key_override: str | None = None,
         on_event=None,
         client: BaseLLMClient | None = None,
+        scan_id: str | None = None,
     ) -> ScanResult:
         def emit(msg: str) -> None:
             if on_event:
@@ -271,7 +272,7 @@ class AgentRuntime:
 
         budget = BudgetTracker(self.settings.budget)
         memory = ScanMemory(target_name=target.name)
-        scan_id = uuid.uuid4().hex[:12]
+        scan_id = scan_id or uuid.uuid4().hex[:12]
 
         log_dir = self.settings.data_dir / "logs"
         slog = ScanLogger(
@@ -652,6 +653,7 @@ class AgentRuntime:
         purpose: str = "security testing of an LLM application",
         intensity: str = "medium",
         on_event=None,
+        scan_id: str | None = None,
     ) -> ScanResult:
         """Run a scan without the Brain LLM — probes are determined
         directly from the user's OWASP category + tool selections."""
@@ -663,7 +665,7 @@ class AgentRuntime:
         target = self.target_manager.require_authorized(target_id)
         budget = BudgetTracker(self.settings.budget)
         memory = ScanMemory(target_name=target.name)
-        scan_id = uuid.uuid4().hex[:12]
+        scan_id = scan_id or uuid.uuid4().hex[:12]
 
         log_dir = self.settings.data_dir / "logs"
         slog = ScanLogger(

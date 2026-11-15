@@ -206,10 +206,32 @@ llm-inspector scan list
 llm-inspector scan report <scan_id>
 ```
 
+## JSON API
+
+The API is the backend for the upcoming TypeScript UI and for automation (CI
+pipelines, scripts). It runs on `127.0.0.1:8000`; interactive docs are at
+`/docs` and the OpenAPI contract at `/openapi.json`.
+
+```bash
+llm-inspector-api
+```
+
+Scans run as background jobs: `POST /api/v1/scans` returns a job id at once,
+`GET /api/v1/scans/{id}/events` streams progress (server-sent events, resumable
+with `?after=<seq>`), and `POST /api/v1/scans/{id}/cancel` or `/retry` control
+them. At most `LLM_INSPECTOR_MAX_CONCURRENT_SCANS` (default 2) run at once;
+the rest wait in the queue. Scans that were running when the server stopped
+are marked `interrupted` on the next start and can be retried.
+
+Sign in with `POST /api/v1/auth/login` (same admin password as the web UI),
+or send `Authorization: Bearer $LLM_INSPECTOR_API_TOKEN` from scripts.
+
 ## Web UI
 
-LLM Inspector ships a Flask-based web UI on `localhost:5000` for users who
-prefer a graphical interface over the CLI.
+LLM Inspector ships a Flask-based web UI on `127.0.0.1:5000`. It is being
+replaced page by page by a TypeScript UI built on the JSON API above. It
+asks for the admin password: set `LLM_INSPECTOR_WEB_PASSWORD`, or use the one
+printed on first start.
 
 ```bash
 llm-inspector-web

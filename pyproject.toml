@@ -18,6 +18,9 @@ dependencies = [
     "flask>=3.0.0",
     "requests>=2.31.0",
     "waitress>=3.0.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.30.0",
+    "itsdangerous>=2.2.0",
 ]
 
 [project.optional-dependencies]
@@ -40,6 +43,7 @@ dev = [
 [project.scripts]
 llm-inspector = "llm_inspector.cli.main:app"
 llm-inspector-web = "llm_inspector.web.app:main"
+llm-inspector-api = "llm_inspector.api.app:main"
 
 [build-system]
 requires = ["setuptools>=68", "wheel"]

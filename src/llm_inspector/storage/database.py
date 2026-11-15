@@ -45,6 +45,24 @@ CREATE TABLE IF NOT EXISTS tool_calls (
     FOREIGN KEY (scan_id) REFERENCES scans (id)
 );
 
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY,           -- equals the scan id it produces
+    request TEXT NOT NULL,         -- validated ScanRequest as JSON
+    status TEXT NOT NULL,          -- queued | running | succeeded | failed | cancelled | interrupted
+    error TEXT,
+    created_at TEXT NOT NULL,
+    started_at TEXT,
+    finished_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS job_events (
+    job_id TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (job_id, seq)
+);
+
 CREATE TABLE IF NOT EXISTS findings (
     id TEXT PRIMARY KEY,
     scan_id TEXT NOT NULL,
@@ -188,3 +206,64 @@ class Database:
                 (scan_id,),
             ).fetchall()
             return [json.loads(r["data"]) for r in rows]
+
+    # ---- jobs (background scans) ----
+    def create_job(self, job_id: str, request: dict[str, Any], created_at: str) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO jobs (id, request, status, created_at) VALUES (?, ?, 'queued', ?)",
+                (job_id, json.dumps(request), created_at),
+            )
+
+    def update_job(self, job_id: str, **fields: Any) -> None:
+        allowed = {"status", "error", "started_at", "finished_at"}
+        cols = {k: v for k, v in fields.items() if k in allowed}
+        if not cols:
+            return
+        sets = ", ".join(f"{k}=?" for k in cols)
+        with self._conn() as conn:
+            conn.execute(f"UPDATE jobs SET {sets} WHERE id=?", (*cols.values(), job_id))
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if not row:
+            return None
+        job = dict(row)
+        job["request"] = json.loads(job["request"])
+        return job
+
+    def list_jobs(self, statuses: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
+        query, args = "SELECT * FROM jobs", ()
+        if statuses:
+            query += f" WHERE status IN ({','.join('?' * len(statuses))})"
+            args = statuses
+        with self._conn() as conn:
+            rows = conn.execute(query + " ORDER BY created_at DESC", args).fetchall()
+        return [{**dict(r), "request": json.loads(r["request"])} for r in rows]
+
+    def add_job_event(self, job_id: str, data: dict[str, Any], created_at: str) -> int:
+        with self._conn() as conn:
+            seq = conn.execute(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM job_events WHERE job_id=?", (job_id,)
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO job_events (job_id, seq, data, created_at) VALUES (?, ?, ?, ?)",
+                (job_id, seq, json.dumps(data), created_at),
+            )
+        return seq
+
+    def list_job_events(self, job_id: str, after_seq: int = 0) -> list[dict[str, Any]]:
+        with self._conn() as conn:
+            rows = conn.execute(
+                "SELECT seq, data FROM job_events WHERE job_id=? AND seq>? ORDER BY seq",
+                (job_id, after_seq),
+            ).fetchall()
+        return [{"seq": r["seq"], **json.loads(r["data"])} for r in rows]
+
+    def set_scan_status(self, scan_id: str, status: str, finished_at: str) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "UPDATE scans SET status=?, finished_at=COALESCE(finished_at, ?) WHERE id=?",
+                (status, finished_at, scan_id),
+            )
