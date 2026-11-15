@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -e ".[dev,all-providers]"
+
+      - name: Lint (blocking: real errors only)
+        run: ruff check src tests --select E9,F63,F7,F82
+
+      - name: Lint (full report, not blocking yet)
+        run: ruff check src tests --exit-zero
+
+      - name: Type check (not blocking yet)
+        run: mypy src --ignore-missing-imports
+        continue-on-error: true
+
+      - name: Tests
+        # garak, promptfoo, Giskard and PyRIT are not installed here, so their
+        # end-to-end tests skip; everything else must pass.
+        run: pytest tests -q --cov=llm_inspector --cov-report=term
+
+      - name: Dependency audit (not blocking yet: known garak-pinned CVEs)
+        run: pip-audit --skip-editable
+        continue-on-error: true

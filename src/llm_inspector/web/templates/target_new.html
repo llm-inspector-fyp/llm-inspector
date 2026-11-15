@@ -101,7 +101,7 @@
 <div class="header">
   <h1>LLM Inspector</h1>
   <span class="badge">Register Target</span>
-  <a href="/">&larr; Back to Scanner</a>
+  <a href="/">&larr; Back to Scanner</a><form method="post" action="/logout" style="display:inline;margin:0"><button type="submit" style="background:none;border:0;color:#8b949e;cursor:pointer;font-size:14px;padding:0 0 0 16px">Sign out</button></form>
 </div>
 
 <div class="container">
@@ -360,7 +360,14 @@ async function refreshOllamaModels() {
     const resp = await fetch('/target/ollama-models?url=' + encodeURIComponent(url));
     const data = await resp.json();
     if (data.models && data.models.length > 0) {
-      sel.innerHTML = data.models.map(m => '<option value="' + m + '">' + m + '</option>').join('');
+      sel.replaceChildren(...data.models.map(m => {
+        const opt = document.createElement('option');
+        opt.value = m;
+        opt.textContent = m;   // model names come from a remote server: never parse as HTML
+        return opt;
+      }));
+    } else if (data.error) {
+      sel.replaceChildren(new Option(data.error, ''));
     } else {
       sel.innerHTML = '<option value="">No models found</option>';
     }

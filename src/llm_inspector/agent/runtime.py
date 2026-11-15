@@ -178,7 +178,8 @@ def overall_scan_status(outcomes: list[ProbeOutcome]) -> str:
     """completed = every probe really tested the target; failed = none did;
     partial = anything in between (including partial garak runs)."""
     if not outcomes:
-        return "completed"
+        # Nothing tested the target: never report that as a clean scan.
+        return "failed"
     tested = [o for o in outcomes if o.status in (PROBE_VULNERABLE, PROBE_PASSED)]
     if not tested:
         return "failed"

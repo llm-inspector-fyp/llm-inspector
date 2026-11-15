@@ -553,7 +553,17 @@ class BedrockClient(BaseLLMClient):
         tools that were actually offered are accepted."""
         calls: list[ToolCall] = []
         decoder = json.JSONDecoder()
-        cleaned = text.replace("<|python_tag|>", "")
+        cleaned = text.replace("<|python_tag|>", "").strip()
+        # Llama sometimes wraps each call as an escaped JSON *string* inside a
+        # JSON array: ["{\"name\": ...}", ...]. Unwrap those first.
+        try:
+            whole = json.loads(cleaned)
+        except ValueError:
+            whole = None
+        if isinstance(whole, str):
+            whole = [whole]
+        if isinstance(whole, list) and any(isinstance(x, str) for x in whole):
+            cleaned = "\n".join(x if isinstance(x, str) else json.dumps(x) for x in whole)
         i = 0
         while (start := cleaned.find("{", i)) != -1:
             try:

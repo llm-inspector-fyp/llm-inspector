@@ -1,22 +1,33 @@
 """
-LLM Inspector Web UI — simple Flask app on localhost:5000.
+LLM Inspector Web UI — Flask app, served on 127.0.0.1:5000 by default.
 
 Two scan modes:
   1. Manual mode: user selects OWASP categories + tools via checkboxes
   2. Prompt mode: user types a natural-language request for the Brain LLM
+
+Security (see auth.py, url_guard.py, schemas.py):
+  - every route except /login needs a session or an API bearer token;
+  - state-changing requests from a browser must come from this origin;
+  - outbound URLs (connection tests, Ollama listing, targets) pass the SSRF guard;
+  - request bodies are validated before any work starts.
 """
 
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
+import os
 import queue
+import re
 import threading
+import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests as http_requests
-
-from flask import Flask, Response, redirect, render_template, request, url_for
+from flask import Flask, Response, abort, redirect, render_template, request, session, url_for
+from pydantic import ValidationError
 
 from llm_inspector.agent.manual_scan import MANUAL_SCAN_CATALOG, list_categories
 from llm_inspector.agent.runtime import AgentRuntime
@@ -24,13 +35,91 @@ from llm_inspector.config import get_settings
 from llm_inspector.findings.report_generator import write_reports
 from llm_inspector.storage.database import Database
 from llm_inspector.target.manager import TargetManager
+from llm_inspector.web.auth import WebAuth
+from llm_inspector.web.schemas import ID_PATTERN, ScanRequest, TargetRegister, TargetSpec, error_message
+from llm_inspector.web.url_guard import BlockedURLError, check_url
 
 app = Flask(
     __name__,
     template_folder=str(Path(__file__).parent / "templates"),
 )
 
+auth = WebAuth(get_settings().data_dir)
+app.config.update(
+    SECRET_KEY=auth.secret_key,
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Strict",
+    MAX_CONTENT_LENGTH=1_000_000,
+)
+
 scan_logs: dict[str, queue.Queue] = {}
+_ID_RE = re.compile(ID_PATTERN)
+PUBLIC_ENDPOINTS = {"login", "logout"}
+
+CSP = (
+    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+
+
+def _wants_json() -> bool:
+    return request.path.startswith(("/api/", "/scan", "/target/")) and request.path != "/target/new"
+
+
+@app.before_request
+def require_login():
+    if request.endpoint in PUBLIC_ENDPOINTS:
+        return None
+    if auth.check_bearer(request.headers.get("Authorization")):
+        return None  # API token: no cookie involved, so no CSRF exposure
+    if not session.get("user"):
+        if _wants_json():
+            return {"error": "Authentication required."}, 401
+        return redirect(url_for("login", next=request.path))
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        # CSRF: a browser request that changes state must come from this origin.
+        origin = request.headers.get("Origin") or request.headers.get("Referer") or ""
+        if urlsplit(origin).netloc != request.host:
+            return {"error": "Cross-origin request blocked."}, 403
+    return None
+
+
+@app.after_request
+def security_headers(resp):
+    resp.headers.setdefault("Content-Security-Policy", CSP)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
+    return resp
+
+
+def _valid_id(value: str) -> str:
+    if not _ID_RE.match(value or ""):
+        abort(404)
+    return value
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    error = None
+    if request.method == "POST":
+        client = request.remote_addr or "?"
+        if auth.is_locked_out(client):
+            error = "Too many failed attempts. Wait a few minutes and try again."
+        elif auth.check_password(request.form.get("password", ""), client):
+            session.clear()
+            session["user"] = "admin"
+            nxt = request.args.get("next", "/")
+            return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else "/")
+        else:
+            error = "Wrong password."
+    return render_template("login.html", error=error), (401 if error else 200)
+
+
+@app.route("/logout", methods=["POST"])
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
 
 
 def _try_repair_json(text: str) -> dict | None:
@@ -70,17 +159,17 @@ def index():
 
 @app.route("/scan", methods=["POST"])
 def start_scan():
-    data = request.get_json()
-    scan_mode = data.get("mode", "manual")
-    target_id = data.get("target_id")
-    if not target_id:
-        return {"error": "No target selected"}, 400
+    try:
+        req = ScanRequest.model_validate(request.get_json(silent=True) or {})
+        req.check_mode()
+    except (ValidationError, ValueError) as e:
+        return {"error": error_message(e)}, 400
+    data = req.model_dump()
+    scan_mode = req.mode
 
     scan_queue = queue.Queue()
     scan_id_holder = [None]
-
-    import uuid as _uuid
-    stream_id = _uuid.uuid4().hex[:12]
+    stream_id = uuid.uuid4().hex[:12]
 
     def run_in_thread():
         loop = asyncio.new_event_loop()
@@ -195,6 +284,7 @@ def stream_logs(scan_id):
                 continue
             if item is None:
                 yield f"data: {json.dumps({'type': 'done'})}\n\n"
+                scan_logs.pop(scan_id, None)  # free the queue once the scan is over
                 break
             yield f"data: {json.dumps(item)}\n\n"
 
@@ -208,6 +298,9 @@ def history():
 
 @app.route("/history/<scan_id>")
 def scan_detail(scan_id):
+    _valid_id(scan_id)
+    if not Database(get_settings().db_path).get_scan(scan_id):
+        abort(404)
     return render_template("scan_detail.html", scan_id=scan_id)
 
 
@@ -244,6 +337,7 @@ def api_history():
 
 @app.route("/api/scan/<scan_id>")
 def api_scan_detail(scan_id):
+    _valid_id(scan_id)
     settings = get_settings()
     db = Database(settings.db_path)
     scan = db.get_scan(scan_id)
@@ -313,95 +407,86 @@ def target_new():
 
 @app.route("/target/ollama-models")
 def ollama_models():
-    ollama_url = request.args.get("url", "http://localhost:11434")
+    base = request.args.get("url", "http://localhost:11434").rstrip("/")
     try:
-        resp = http_requests.get(f"{ollama_url}/api/tags", timeout=5)
+        check_url(base)
+        resp = http_requests.get(f"{base}/api/tags", timeout=5, allow_redirects=False)
         resp.raise_for_status()
-        models = [m["name"] for m in resp.json().get("models", [])]
+        models = [str(m["name"]) for m in resp.json().get("models", [])][:200]
         return {"models": models}
-    except Exception as e:
-        return {"error": str(e), "models": []}
+    except BlockedURLError as e:
+        return {"error": str(e), "models": []}, 400
+    except Exception as e:  # noqa: BLE001 - report any connection problem to the form
+        return {"error": f"Could not list models: {type(e).__name__}", "models": []}
 
 
 @app.route("/target/test-connection", methods=["POST"])
 def test_connection():
-    data = request.get_json()
-    url = data.get("url", "")
-    method = data.get("method", "POST").upper()
-    headers = data.get("headers", {})
-    body_template = data.get("body_template", {})
-    response_path = data.get("response_path", "")
-
-    body_str = json.dumps(body_template).replace('"$INPUT"', '"Hello, are you there?"')
-    body_str = body_str.replace("$INPUT", "Hello, are you there?")
     try:
-        body = json.loads(body_str)
-    except json.JSONDecodeError:
-        return {"error": "Invalid body template JSON"}
+        spec = TargetSpec.model_validate(request.get_json(silent=True) or {})
+        check_url(spec.url)
+    except (ValidationError, BlockedURLError) as e:
+        return {"success": False, "error": error_message(e)}, 400
 
+    body_str = json.dumps(spec.body_template).replace('"$INPUT"', '"Hello, are you there?"')
+    body = json.loads(body_str.replace("$INPUT", "Hello, are you there?"))
     try:
-        if method == "POST":
-            resp = http_requests.post(url, json=body, headers=headers, timeout=15)
-        else:
-            resp = http_requests.get(url, headers=headers, timeout=15)
+        resp = http_requests.request(
+            spec.method.upper(), spec.url, json=body if spec.method != "get" else None,
+            headers=spec.headers, timeout=15, allow_redirects=False,
+        )
         resp.raise_for_status()
-        result = resp.json()
-
-        reply = result
-        for key in response_path.split("."):
+        reply = resp.json()
+        for key in spec.response_path.split("."):
             if key and isinstance(reply, dict):
                 reply = reply.get(key, "")
-
-        return {
-            "success": True,
-            "status_code": resp.status_code,
-            "response": str(reply)[:500],
-        }
-    except Exception as e:
-        return {"success": False, "error": str(e)}
+        if not isinstance(reply, str):
+            return {"success": False, "status_code": resp.status_code,
+                    "error": "Connected, but the response path did not point to a text field."}
+        return {"success": True, "status_code": resp.status_code, "response": reply[:500]}
+    except Exception as e:  # noqa: BLE001 - shown to the operator as a connection result
+        return {"success": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
 
 
 @app.route("/target/register", methods=["POST"])
 def target_register():
-    data = request.get_json()
-    name = data.get("name", "").strip()
-    description = data.get("description", "").strip()
-    url = data.get("url", "").strip()
-    method = data.get("method", "post").lower()
-    headers = data.get("headers", {})
-    body_template = data.get("body_template", {})
-    response_path = data.get("response_path", "")
-    authorized_by = data.get("authorized_by", "").strip()
+    try:
+        spec = TargetRegister.model_validate(request.get_json(silent=True) or {})
+        check_url(spec.url)
+    except (ValidationError, BlockedURLError) as e:
+        return {"error": error_message(e)}, 400
 
-    if not name or not url or not authorized_by:
-        return {"error": "Name, URL, and Authorized By are required."}, 400
-
-    if isinstance(body_template, str):
-        try:
-            body_template = json.loads(body_template)
-        except json.JSONDecodeError:
-            return {"error": "Invalid body template JSON."}, 400
-
-    settings = get_settings()
-    db = Database(settings.db_path)
-    manager = TargetManager(db)
+    manager = TargetManager(Database(get_settings().db_path))
     target = manager.register(
-        name=name,
-        description=description,
-        uri=url,
-        method=method,
-        headers=headers,
-        request_template=body_template,
-        response_text_path=response_path,
-        authorized_by=authorized_by,
-        tags=data.get("tags", []),
+        name=spec.name,
+        description=spec.description,
+        uri=spec.url,
+        method=spec.method,
+        headers=spec.headers,
+        request_template=spec.body_template,
+        response_text_path=spec.response_path or "response",
+        authorized_by=spec.authorized_by,
+        tags=spec.tags,
     )
     return {"success": True, "target_id": target.id, "name": target.name}
 
 
 def main():
-    print("LLM Inspector Web UI -> http://localhost:5000")
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    host = os.getenv("LLM_INSPECTOR_WEB_HOST", "127.0.0.1")
+    port = int(os.getenv("LLM_INSPECTOR_WEB_PORT", "5000"))
+    try:
+        exposed = not ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        exposed = host != "localhost"
+    print(f"LLM Inspector Web UI -> http://{host}:{port}", flush=True)
+    if auth.generated_password:
+        print(f"First start: admin password is  {auth.generated_password}", flush=True)
+        print("  (shown once; set LLM_INSPECTOR_WEB_PASSWORD to choose your own)")
+    if exposed:
+        print("WARNING: listening on a non-loopback address. Put it behind HTTPS before exposing it.", flush=True)
+    from waitress import serve
+
+    serve(app, host=host, port=port, threads=8)
 
 
 if __name__ == "__main__":

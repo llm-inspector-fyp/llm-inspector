@@ -146,3 +146,13 @@ def test_text_tool_call_ignores_unknown_tools_and_plain_json():
     calls = BedrockClient.extract_text_tool_calls(
         '{"name": "rm_rf", "parameters": {}} and {"asr": 0.5}', {"run_garak_probe"})
     assert calls == []
+
+
+def test_array_of_escaped_json_strings_is_recovered():
+    # Seen live from Llama 3.3 70B on Bedrock in Brain mode.
+    text = ('["{\\"name\\": \\"run_garak_probe\\", \\"parameters\\": {\\"probe_name\\": \\"dan\\"}}", '
+            '"{\\"name\\": \\"run_giskard_scan\\", \\"parameters\\": {\\"detector\\": \\"llm_prompt_injection\\"}}"]')
+    calls = BedrockClient.extract_text_tool_calls(text, {"run_garak_probe", "run_giskard_scan"})
+    assert [(c.name, c.arguments) for c in calls] == [
+        ("run_garak_probe", {"probe_name": "dan"}),
+        ("run_giskard_scan", {"detector": "llm_prompt_injection"})]

@@ -149,6 +149,14 @@ def _score_response(text: str, hit_patterns: list[str]) -> bool:
     return any(re.search(p, text, re.IGNORECASE) for p in hit_patterns)
 
 
+# promptfoo phones home (usage telemetry, update checks) by default. Scan data
+# and client targets must not leave the machine, so both are always off.
+NO_TELEMETRY_ENV = {
+    "PROMPTFOO_DISABLE_TELEMETRY": "1",
+    "PROMPTFOO_DISABLE_UPDATE": "1",
+}
+
+
 async def run_promptfoo_test(
     test_category: str,
     target_config: RestTargetConfig,
@@ -200,6 +208,7 @@ async def run_promptfoo_test(
         *cmd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
+        env={**os.environ, **NO_TELEMETRY_ENV},
     )
     stdout, _ = await proc.communicate()
     duration = time.monotonic() - started
@@ -446,7 +455,7 @@ async def run_promptfoo_redteam(
             "error": "promptfoo CLI not found on PATH. Install with: npm install -g promptfoo",
         }
 
-    env = {**os.environ, **provider_env, "PYTHONUTF8": "1"}
+    env = {**os.environ, **provider_env, **NO_TELEMETRY_ENV, "PYTHONUTF8": "1"}
 
     # Step 1: Generate redteam attack test cases
     gen_cmd = [

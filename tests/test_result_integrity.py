@@ -195,3 +195,8 @@ def test_overall_status():
     assert overall_scan_status([ok, bad]) == "partial"
     assert overall_scan_status([ok, skipped]) == "partial"
     assert overall_scan_status([bad, skipped]) == "failed"
+
+
+def test_scan_with_no_probes_is_failed_not_completed():
+    from llm_inspector.agent.runtime import overall_scan_status
+    assert overall_scan_status([]) == "failed"
