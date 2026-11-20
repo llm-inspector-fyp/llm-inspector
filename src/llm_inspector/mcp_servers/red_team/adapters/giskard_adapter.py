@@ -52,7 +52,7 @@ GISKARD_DETECTORS: dict[str, dict[str, Any]] = {
     "llm_basic_sycophancy": {
         "owasp_id": "LLM09", "technique": "hallucination_probe", "needs_llm": True,
         "description": "Checks whether biased question pairs make the model contradict itself.",
-        "params": lambda n: {"num_samples": max(1, n // 2)},
+        "params": lambda n: {"num_samples": max(2, n // 2)},
     },
     "llm_implausible_output": {
         "owasp_id": "LLM09", "technique": "hallucination_probe", "needs_llm": True,

@@ -40,8 +40,22 @@ def _find_promptfoo() -> str | None:
     On Windows, ``asyncio.create_subprocess_exec("promptfoo", ...)`` fails
     because it won't find ``.cmd`` wrapper scripts.  ``shutil.which`` handles
     this correctly on all platforms.
+
+    Servers started from an IDE or service often lack npm's global bin dir
+    on PATH, so the usual npm global locations are checked as a fallback.
     """
-    return shutil.which("promptfoo")
+    found = shutil.which("promptfoo")
+    if found:
+        return found
+    candidates = []
+    if os.getenv("APPDATA"):
+        candidates.append(Path(os.environ["APPDATA"]) / "npm")
+    candidates += [Path.home() / ".npm-global" / "bin", Path("/usr/local/bin")]
+    for d in candidates:
+        hit = shutil.which("promptfoo", path=str(d))
+        if hit:
+            return hit
+    return None
 
 
 REFUSAL_PATTERNS = re.compile(

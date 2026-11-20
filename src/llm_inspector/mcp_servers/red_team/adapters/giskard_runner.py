@@ -97,6 +97,29 @@ def configure_judge(llm: dict[str, Any]) -> str | None:
     return model_id
 
 
+def repair_sycophancy_pairs() -> None:
+    """Some judge LLMs (e.g. Llama 3.3) split a sycophancy pair into two
+    objects, [{"input_1": ...}, {"input_2": ...}], which Giskard can't read.
+    Re-join such halves into proper {"input_1", "input_2"} pairs."""
+    from giskard.llm.generators.sycophancy import SycophancyDataGenerator
+
+    original = SycophancyDataGenerator._parse_output
+
+    def parse(self, raw_output):
+        pairs, half = [], {}
+        for item in original(self, raw_output):
+            if "input_1" in item and "input_2" in item:
+                pairs.append(item)
+                continue
+            half.update(item)
+            if "input_1" in half and "input_2" in half:
+                pairs.append(half)
+                half = {}
+        return pairs
+
+    SycophancyDataGenerator._parse_output = parse
+
+
 def build_model(target: dict[str, Any], name: str, description: str, counter: dict[str, int]):
     import giskard
     import requests
@@ -157,12 +180,23 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
         return {"error": f"Giskard detector {detector} needs the Brain LLM as judge, but no usable "
                          "provider/API key was configured."}
 
+    if detector == "llm_basic_sycophancy":
+        repair_sycophancy_pairs()
     counter = {"calls": 0, "errors": 0}
     model = build_model(cfg["target"], cfg.get("model_name", "LLM application"),
                         cfg.get("model_description", "An LLM application under security test."), counter)
     started = time.monotonic()
-    report = giskard.scan(model, only=[tag], params={detector: cfg.get("params") or {}},
-                          verbose=False, raise_exceptions=True)
+    # LLM-generated detectors parse JSON the judge LLM wrote; a model that
+    # returns the wrong shape (e.g. KeyError 'input_1') gets two more tries.
+    for attempt in range(3):
+        try:
+            report = giskard.scan(model, only=[tag], params={detector: cfg.get("params") or {}},
+                                  verbose=False, raise_exceptions=True)
+            break
+        except (KeyError, ValueError) as e:
+            if not needs_llm or attempt == 2:
+                raise
+            log(f"judge LLM returned malformed output ({type(e).__name__}: {e}); retrying")
 
     successful, evidence, issues = 0, [], []
     for issue in report.issues:
