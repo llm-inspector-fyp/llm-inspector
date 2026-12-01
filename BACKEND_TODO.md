@@ -12,8 +12,8 @@ in the browser so the flow still works end to end.
 | # | Needed for | What to add | Until then |
 |---|---|---|---|
 | 1 | Report per category | In `AgentRuntime.run_manual_scan`, store the probe's category with each tool call: log `arguments={**call["args"], "owasp_id": call["owasp_id"]}` in `db.log_tool_call`. One line. | Tests show under "Other" |
-| 2 | UC-01 Register User (committed) | `POST /auth/register {name, email, password}` → 201 `{user: {id, name, email, emailVerified: false}}`; email a 6-digit code (10 min). `POST /auth/verify-email {email, code}` → 204. `POST /auth/resend-verification {email}` → 204. `POST /auth/login` accepts `{email, password}` and returns `{user, name, email}`; 403 with `detail` for an unverified email. | Registration shows "This server does not support this yet"; login uses the admin password (email ignored) |
-| 3 | FR-03 | Targets and scans belong to the user who created them; other users get 404. | One shared admin account |
+| 2 | UC-01 Register User (committed) | ✅ Done in the fork, branch `fyp1-committed-use-cases` | — |
+| 3 | FR-03 | ✅ Done in the fork: users only see their own targets and scans | — |
 | 4 | UC-03 Configure Target (committed) | `GET /targets/{id}/profile` → profile or `null`; `POST /targets/{id}/profile/generate {targetType, selectedFeatures, context}` → draft written by the Context Agent (Brain LLM); `PUT /targets/{id}/profile` → saves the approved profile. Shapes: `TargetProfile` in `frontend/src/app/core/models.ts`. | Profile written from a template and kept in the browser |
 | 5 | Security | `GET /targets` returns `rest_config.headers` in full, including API keys. Mask secret header values (e.g. `"••••••••"`) in every response. | — |
 | 6 | Brain LLM per user (FR-28) | `GET/PUT /settings/brain-llm {provider, endpoint, model, apiKey}`; validate with one test call. | Server's `.env` Brain LLM is used |
@@ -29,7 +29,8 @@ Errors: keep FastAPI's format (`{"detail": "message"}`, or the validation list).
    LLM variables from `.env.example`, then run `llm-inspector-api` (port 8000).
 2. Frontend: `cd frontend`, `npm start`. `proxy.conf.json` forwards `/api` to port 8000, so the session
    cookie and the backend's same-origin check work.
-3. Open http://localhost:4200/login, choose **Real backend** under "Data source", and log in with the admin
-   password.
+3. Open http://localhost:4200/login and choose **Real backend** under "Data source". Register an account (the
+   email code is printed in the backend console unless SMTP is set; `LLM_INSPECTOR_SHOW_VERIFICATION_CODE=1`
+   shows it on screen for local demos), or log in with the email `admin` and the admin password.
 4. For probes to actually run, the machine needs Garak (`pip install garak`), promptfoo
    (`npm install -g promptfoo`) and a target, for example Ollama with a small model.

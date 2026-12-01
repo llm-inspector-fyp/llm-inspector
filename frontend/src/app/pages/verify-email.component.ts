@@ -27,7 +27,7 @@ import { ThemeToggleComponent } from '../core/theme';
 
           @if (demoCode()) {
             <div class="alert alert-info">
-              Demo data mode: no email is sent. Your code is <b>{{ demoCode() }}</b>.
+              Email is not set up here, so your code is shown instead: <b>{{ demoCode() }}</b>.
               <a href="" (click)="useDemoCode($event)">Use this code</a>
             </div>
           }

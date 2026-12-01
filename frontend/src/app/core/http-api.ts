@@ -17,8 +17,6 @@ import {
  * screens use (models.ts), so no screen needs to know about the backend.
  *
  * The backend does not have everything the SRS needs yet. Those parts are marked "MISSING":
- *  - user registration + email verification (UC-01): calls the endpoints listed in
- *    BACKEND_TODO.md; until they exist the screen shows the server's error.
  *  - target profile (UC-03), saved scan selection (UC-04), Brain LLM settings: kept in this
  *    browser until the backend stores them.
  *  - report export (UC-07): built here from the scan result, which needs no backend support.
@@ -70,7 +68,10 @@ export class HttpApi extends Api {
       const fields: Record<string, string> = {};
       if (e.status === 0) message = 'Cannot reach the LLM Inspector server. Check that the backend is running.';
       else if (e.status === 401) message = e.error?.detail === 'Wrong password.' ? 'Incorrect email or password.' : 'Your session has ended. Please log in again.';
-      else if (e.status === 404 && e.url?.includes('/auth/')) message = 'This server does not support this yet.';
+      else if (e.status === 403 && /verify your email/i.test(e.error?.detail ?? '')) {
+        message = e.error.detail;
+        fields['emailUnverified'] = 'true'; // the login page opens the verification screen
+      }
       else if (typeof e.error?.detail === 'string') message = e.error.detail;
       else if (Array.isArray(e.error?.detail)) {
         // FastAPI validation errors: [{ loc: ['body', 'url'], msg: '...' }]
@@ -95,7 +96,6 @@ export class HttpApi extends Api {
 
   // ---------- UC-01 ----------
   register(name: string, email: string, password: string) {
-    // MISSING in backend: see BACKEND_TODO.md
     return this.handle(this.http.post<RegisterResult>(`${this.base}/auth/register`, { name, email, password }));
   }
   verifyEmail(email: string, code: string) {
@@ -107,7 +107,7 @@ export class HttpApi extends Api {
   logout() { return this.handle(this.http.post<void>(`${this.base}/auth/logout`, {})); }
 
   login(email: string, password: string): Observable<Session> {
-    // The backend has one admin password today and ignores the email; it will check both once users exist.
+    // a registered user logs in with email + password; an empty email uses the admin password
     return this.handle(this.http.post<{ user: string; name?: string; email?: string }>(`${this.base}/auth/login`, { email, password })).pipe(
       map(r => ({
         token: 'session', // marker only: the real session is an HttpOnly cookie the browser sends by itself
