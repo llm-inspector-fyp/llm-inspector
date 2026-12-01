@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from llm_inspector.api import models, outbound, queries
+from llm_inspector.api import accounts, models, outbound, queries
 from llm_inspector.api.models import JobCreated
 from llm_inspector.api.security import SessionManager
 from llm_inspector.config import Settings, get_settings
@@ -45,6 +45,7 @@ from llm_inspector.api.url_guard import BlockedURLError, check_url
 
 
 class LoginBody(BaseModel):
+    email: str = Field(default="", max_length=320)  # empty: the admin password
     password: str = Field(min_length=1, max_length=500)
 
 
@@ -80,10 +81,22 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
     def runner() -> ScanJobRunner:
         return state["runner"]
 
-    def scan_id_or_404(scan_id: str) -> str:
+    def scan_id_or_404(scan_id: str, user: str = "admin") -> str:
         if not re.match(ID_PATTERN, scan_id):
             raise HTTPException(404, "Scan not found.")
+        scan, job = db.get_scan(scan_id), db.get_job(scan_id)
+        request = (job or {}).get("request") or {}
+        if isinstance(request, str):
+            request = json.loads(request)
+        target_id = (scan or {}).get("target_id") or request.get("target_id")
+        if target_id and not accounts.can_see(db, user, target_id):
+            raise HTTPException(404, "Scan not found.")  # FR-03: other users' scans do not exist for you
         return scan_id
+
+    def target_or_404(target_id: str, user: str) -> str:
+        if not db.get_target(target_id) or not accounts.can_see(db, user, target_id):
+            raise HTTPException(404, "Target not found.")
+        return target_id
 
     # ---- auth --------------------------------------------------------------
     @public.post("/auth/login")
@@ -91,10 +104,28 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
         client = request.client.host if request.client else "?"
         if auth.is_locked_out(client):
             raise HTTPException(429, "Too many failed attempts. Wait a few minutes and try again.")
-        if not auth.check_password(body.password, client):
+        account = db.get_user_by_email(body.email) if body.email.strip() else None
+        if account and accounts.check_password(body.password, account["password_hash"]):
+            if not account["email_verified"]:
+                raise HTTPException(403, "Verify your email before logging in.")
+            sessions.start(response, secure=request.url.scheme == "https", user=account["id"])
+            return models.User(user=account["id"], name=account["name"], email=account["email"])
+        if not auth.check_password(body.password, client):  # also counts the failure for lockout
             raise HTTPException(401, "Wrong password.")
         sessions.start(response, secure=request.url.scheme == "https")
-        return models.User(user="admin")
+        return models.User(user="admin", name="Admin")
+
+    @public.post("/auth/register", status_code=201)
+    def register(body: accounts.RegisterBody) -> dict:
+        return accounts.register(db, body)
+
+    @public.post("/auth/verify-email", status_code=204)
+    def verify_email(body: accounts.VerifyBody) -> None:
+        accounts.verify(db, body)
+
+    @public.post("/auth/resend-verification")
+    def resend_verification(body: accounts.EmailBody) -> dict:
+        return accounts.resend(db, body)
 
     @public.post("/auth/logout")
     def logout(response: Response) -> models.Ok:
@@ -103,7 +134,8 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
 
     @api.get("/auth/me")
     def me(user: str = Depends(sessions.require)) -> models.User:
-        return models.User(user=user)
+        account = db.get_user(user)
+        return models.User(user=user, name=account["name"], email=account["email"]) if account else models.User(user=user)
 
     # ---- catalog & targets ---------------------------------------------------
     @api.get("/catalog")
@@ -111,11 +143,11 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
         return queries.catalog()
 
     @api.get("/targets")
-    def list_targets() -> list[models.Target]:
-        return [t.to_dict() for t in TargetManager(db).list()]
+    def list_targets(user: str = Depends(sessions.require)) -> list[models.Target]:
+        return [t.to_dict() for t in TargetManager(db).list() if accounts.can_see(db, user, t.id)]
 
     @api.post("/targets", status_code=201)
-    def register_target(body: TargetRegister) -> models.TargetCreated:
+    def register_target(body: TargetRegister, user: str = Depends(sessions.require)) -> models.TargetCreated:
         try:
             check_url(body.url)
         except BlockedURLError as e:
@@ -126,6 +158,7 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
             response_text_path=body.response_path or "response",
             authorized_by=body.authorized_by, tags=body.tags,
         )
+        db.set_target_owner(target.id, user)
         return models.TargetCreated(target_id=target.id, name=target.name)
 
     @api.post("/targets/test-connection")
@@ -146,36 +179,35 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
 
     # ---- scans ---------------------------------------------------------------
     @api.get("/scans")
-    def list_scans() -> list[models.ScanSummary]:
-        return queries.scan_summaries(db)
+    def list_scans(user: str = Depends(sessions.require)) -> list[models.ScanSummary]:
+        return [s for s in queries.scan_summaries(db) if accounts.can_see(db, user, s["target_id"])]
 
     @api.post("/scans", status_code=202)
-    async def start_scan(body: ScanRequest) -> JobCreated:
+    async def start_scan(body: ScanRequest, user: str = Depends(sessions.require)) -> JobCreated:
         try:
             body.check_mode()
         except ValueError as e:
             raise HTTPException(400, str(e)) from e
-        if not db.get_target(body.target_id):
-            raise HTTPException(404, "Target not found.")
+        target_or_404(body.target_id, user)
         job_id = runner().submit(body.model_dump())
         return JobCreated(job_id=job_id, status="queued")
 
     @api.get("/scans/{scan_id}")
-    def get_scan(scan_id: str) -> models.ScanDetail:
-        detail = queries.scan_detail(db, settings, scan_id_or_404(scan_id))
+    def get_scan(scan_id: str, user: str = Depends(sessions.require)) -> models.ScanDetail:
+        detail = queries.scan_detail(db, settings, scan_id_or_404(scan_id, user))
         if detail is None:
             raise HTTPException(404, "Scan not found.")
         return detail
 
     @api.post("/scans/{scan_id}/cancel")
-    async def cancel_scan(scan_id: str) -> models.Ok:
-        if not runner().cancel(scan_id_or_404(scan_id)):
+    async def cancel_scan(scan_id: str, user: str = Depends(sessions.require)) -> models.Ok:
+        if not runner().cancel(scan_id_or_404(scan_id, user)):
             raise HTTPException(409, "Scan is not queued or running.")
         return models.Ok()
 
     @api.post("/scans/{scan_id}/retry", status_code=202)
-    async def retry_scan(scan_id: str) -> JobCreated:
-        new_id = runner().retry(scan_id_or_404(scan_id))
+    async def retry_scan(scan_id: str, user: str = Depends(sessions.require)) -> JobCreated:
+        new_id = runner().retry(scan_id_or_404(scan_id, user))
         if new_id is None:
             raise HTTPException(409, "Only failed, cancelled or interrupted scans can be retried.")
         return JobCreated(job_id=new_id, status="queued")
@@ -184,11 +216,11 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
              responses={200: {"description": "Server-sent events; each `data:` line is a ScanEvent.",
                               "content": {"text/event-stream": {
                                   "schema": {"$ref": "#/components/schemas/ScanEvent"}}}}})
-    async def scan_events(scan_id: str, after: int = 0) -> StreamingResponse:
+    async def scan_events(scan_id: str, after: int = 0, user: str = Depends(sessions.require)) -> StreamingResponse:
         """Server-sent events. Replays stored events after `after`, then follows
         live ones until the job ends. Each event carries its `seq` so a client
         can reconnect with ?after=<last seq>."""
-        scan_id_or_404(scan_id)
+        scan_id_or_404(scan_id, user)
         if not db.get_job(scan_id):
             raise HTTPException(404, "No job for this scan.")
 

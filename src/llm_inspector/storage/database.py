@@ -63,6 +63,23 @@ CREATE TABLE IF NOT EXISTS job_events (
     PRIMARY KEY (job_id, seq)
 );
 
+CREATE TABLE IF NOT EXISTS users (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,      -- "salt_hex$pbkdf2_hex"
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    code_hash TEXT,                   -- sha256 of the pending email code
+    code_expires REAL,
+    code_attempts INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS target_owners (
+    target_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS findings (
     id TEXT PRIMARY KEY,
     scan_id TEXT NOT NULL,
@@ -114,6 +131,38 @@ class Database:
                 "SELECT data FROM targets ORDER BY created_at DESC"
             ).fetchall()
             return [json.loads(r["data"]) for r in rows]
+
+    def set_target_owner(self, target_id: str, user_id: str) -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT OR REPLACE INTO target_owners (target_id, user_id) VALUES (?, ?)",
+                         (target_id, user_id))
+
+    def target_owner(self, target_id: str) -> str | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT user_id FROM target_owners WHERE target_id=?", (target_id,)).fetchone()
+            return row["user_id"] if row else None
+
+    # ---- users ----
+    def create_user(self, user: dict[str, Any]) -> None:
+        with self._conn() as conn:
+            conn.execute(
+                "INSERT INTO users (id, name, email, password_hash, email_verified, code_hash, code_expires, created_at) "
+                "VALUES (:id, :name, :email, :password_hash, 0, :code_hash, :code_expires, :created_at)", user)
+
+    def get_user(self, user_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+            return dict(row) if row else None
+
+    def get_user_by_email(self, email: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT * FROM users WHERE email=?", (email.strip(),)).fetchone()
+            return dict(row) if row else None
+
+    def update_user(self, user_id: str, **fields: Any) -> None:
+        cols = ", ".join(f"{k}=?" for k in fields)  # keys come from our code, never from requests
+        with self._conn() as conn:
+            conn.execute(f"UPDATE users SET {cols} WHERE id=?", (*fields.values(), user_id))
 
     # ---- scans ----
     def create_scan(

@@ -71,7 +71,7 @@ async def test_auth_required_and_login(env):
         assert (await client.get("/api/v1/catalog")).status_code == 401
         assert (await client.post("/api/v1/auth/login", json={"password": "no"})).status_code == 401
         await login(client)
-        assert (await client.get("/api/v1/auth/me")).json() == {"user": "admin"}
+        assert (await client.get("/api/v1/auth/me")).json()["user"] == "admin"
         await client.post("/api/v1/auth/logout")
         assert (await client.get("/api/v1/auth/me")).status_code == 401
 

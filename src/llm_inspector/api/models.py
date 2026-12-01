@@ -13,6 +13,8 @@ from pydantic import BaseModel
 
 class User(BaseModel):
     user: str
+    name: str | None = None
+    email: str | None = None
 
 
 class Category(BaseModel):

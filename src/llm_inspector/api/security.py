@@ -22,8 +22,8 @@ class SessionManager:
         self.auth = auth
         self._signer = URLSafeTimedSerializer(auth.secret_key, salt="llm-inspector-session")
 
-    def start(self, response: Response, secure: bool) -> None:
-        response.set_cookie(COOKIE, self._signer.dumps({"user": "admin"}), max_age=MAX_AGE_S,
+    def start(self, response: Response, secure: bool, user: str = "admin") -> None:
+        response.set_cookie(COOKIE, self._signer.dumps({"user": user}), max_age=MAX_AGE_S,
                             httponly=True, samesite="strict", secure=secure)
 
     @staticmethod
