@@ -1,5 +1,6 @@
 import { Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, Router } from '@angular/router';
 import { Api, ApiError } from '../core/api';
 import { APP_CONFIG } from '../core/config';
 import { EXAMPLE_BRAIN } from '../core/examples';
@@ -26,7 +27,7 @@ import { BrainConfig } from '../core/models';
       Attack prompts and target responses are sent to this Brain LLM for evaluation. API keys are never sent to it.
     </div>
     @if (error()) { <div class="alert alert-error">{{ error() }}</div> }
-    @if (saved()) { <div class="alert alert-ok">Brain LLM validated and saved.</div> }
+    @if (saved()) { <div class="alert alert-ok">Brain LLM validated and saved.@if (returning) { Taking you back to your scan… }</div> }
 
     <form class="card" (ngSubmit)="save()">
       <div class="row spread">
@@ -70,6 +71,10 @@ import { BrainConfig } from '../core/models';
 })
 export class SettingsComponent {
   private api = inject(Api);
+  private router = inject(Router);
+  /** set when another page sent the user here, e.g. scan setup */
+  private returnTo = inject(ActivatedRoute).snapshot.queryParamMap.get('returnTo');
+  returning = !!this.returnTo;
 
   form: BrainConfig = { provider: 'groq', endpoint: '', model: '', apiKey: '', validated: false };
   examples = APP_CONFIG.showExampleButtons;
@@ -92,7 +97,13 @@ export class SettingsComponent {
   save() {
     this.error.set(''); this.fields.set({}); this.busy.set(true);
     this.api.saveBrainConfig(this.form).subscribe({
-      next: c => { this.form = c; this.busy.set(false); this.saved.set(true); },
+      next: c => {
+        this.form = c; this.busy.set(false); this.saved.set(true);
+        // only follow in-app paths, never a full URL from the address bar
+        if (this.returnTo?.startsWith('/') && !this.returnTo.startsWith('//')) {
+          setTimeout(() => this.router.navigateByUrl(this.returnTo!), 900);
+        }
+      },
       error: (e: ApiError) => { this.busy.set(false); this.error.set(e.message); this.fields.set(e.fields ?? {}); },
     });
   }

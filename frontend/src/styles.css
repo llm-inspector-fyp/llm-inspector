@@ -176,27 +176,29 @@ tr:last-child td { border-bottom: 0; }
 /* scroll intro: 320vh of scrolling drives one sticky screen (--p goes 0 → 1, set by landing.component.ts) */
 .intro { --p: 0; height: 320vh; position: relative; }
 .intro-stage { position: sticky; top: 0; height: 100vh; overflow: hidden; background: var(--bg); /* needed so the logo's white background blends away */ display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 24px; padding: 0 max(24px, calc((100vw - 1040px) / 2)); }
-:root[data-theme="dark"] .intro-stage { background: #424d5d; } /* same slate as the dark logo, so the zoom has no edges */
 .intro-copy { opacity: calc(1 - var(--p) * 6); transform: translateX(calc(var(--p) * -260px)); position: relative; z-index: 2; }
 .intro-copy h1 { font-size: 56px; line-height: 1.08; letter-spacing: -.02em; margin: 0 0 18px; }
 .intro-copy h1 span { color: var(--accent); display: block; }
 .intro-copy p { color: var(--muted); font-size: 17px; max-width: 380px; margin-bottom: 26px; }
 :root[data-theme="dark"] .intro-copy p { color: #d5dce6; }
 .intro-art { display: grid; place-items: center; }
-.intro-art img { height: min(78vh, 600px); width: auto; max-width: 100%; will-change: transform; animation: bob 4.5s ease-in-out infinite; }
+.intro-art img { width: auto; height: auto; max-height: min(78vh, 600px); max-width: 100%; /* never set both sizes: the picture would stretch */ will-change: transform; animation: bob 4.5s ease-in-out infinite; }
 :root:not([data-theme="dark"]) .intro-art img { mix-blend-mode: multiply; }
 .scroll-hint { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); font-size: 13px; font-weight: 600; color: var(--muted); opacity: calc(1 - var(--p) * 10); }
 .scroll-hint span { display: inline-block; animation: nudge 1.4s ease-in-out infinite; }
 :root[data-theme="dark"] .scroll-hint { color: #d5dce6; }
 
 /* what you see through the lens */
-.intro-inside { position: absolute; inset: 0; z-index: 3; opacity: 0; clip-path: circle(0 at 50% 50%); color: #f0eaf8; display: grid; place-items: center; padding: 24px;
-  background:
-    radial-gradient(circle at 50% 40%, rgba(165,255,214,.16), transparent 55%),
-    linear-gradient(rgba(165,255,214,.06) 1px, transparent 1px) 0 0 / 34px 34px,
-    linear-gradient(90deg, rgba(165,255,214,.06) 1px, transparent 1px) 0 0 / 34px 34px,
-    #150e20; }
-.inside-content { width: 100%; max-width: 760px; min-width: 0; text-align: center; }
+.intro-inside { --open: 0; position: absolute; inset: 0; z-index: 3; opacity: 0; clip-path: circle(0 at 50% 50%); color: #f0eaf8; display: grid; place-items: center; padding: 24px; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 120%, #2a1b3d 0%, #120b1c 55%, #0a0611 100%); }
+/* soft moving "aurora" lights behind the content */
+.intro-inside::before, .intro-inside::after { content: ""; position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(70px); opacity: .5; pointer-events: none; }
+.intro-inside::before { background: radial-gradient(circle, rgba(165,255,214,.55), transparent 65%); left: -15vmax; top: -20vmax; animation: drift 14s ease-in-out infinite alternate; }
+.intro-inside::after { background: radial-gradient(circle, rgba(155,93,229,.6), transparent 65%); right: -20vmax; bottom: -25vmax; animation: drift 17s ease-in-out infinite alternate-reverse; }
+.inside-content { position: relative; z-index: 1; transform: scale(calc(.86 + var(--open) * .14)); }
+.lens-ring { position: absolute; left: 0; top: 0; z-index: 4; border-radius: 50%; pointer-events: none; opacity: 0;
+  border: 3px solid rgba(165,255,214,.9); box-shadow: 0 0 24px rgba(165,255,214,.8), inset 0 0 40px rgba(165,255,214,.35); }
+.inside-content { width: 100%; max-width: 760px; min-width: 0; text-align: center; } /* scale is set above */
 .inside-content h2 { font-size: 44px; letter-spacing: -.02em; margin: 0 0 10px; }
 .inside-content > p { color: #c3b9d6; font-size: 17px; margin-bottom: 26px; }
 .inside-content .kicker { color: var(--brand); }
@@ -216,8 +218,8 @@ tr:last-child td { border-bottom: 0; }
 /* static version for people who turned on "reduce motion" */
 .intro.static { height: auto; }
 .intro.static .intro-stage { position: static; height: auto; padding-top: 48px; padding-bottom: 0; }
-.intro.static .intro-inside { position: relative; opacity: 1; clip-path: none; grid-column: 1 / -1; margin: 24px 0 0; border-radius: 18px; padding: 48px 24px; }
-.intro.static .scroll-hint { display: none; }
+.intro.static .intro-inside { --open: 1; position: relative; opacity: 1; clip-path: none; grid-column: 1 / -1; margin: 24px 0 0; border-radius: 18px; padding: 48px 24px; }
+.intro.static .scroll-hint, .intro.static .lens-ring { display: none; }
 
 /* category wheel */
 .arc-section { padding: 88px 0 20px; text-align: center; }
@@ -277,6 +279,8 @@ tr:last-child td { border-bottom: 0; }
 .radar.running::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0 75%, rgba(0,229,255,.55) 100%); animation: spin 1.6s linear infinite; }
 .radar.running::before { animation: ping 1.6s ease-out infinite; }
 .radar.found::before { border-color: var(--bad); }
+.radar img.alerted { animation: alert .6s ease-in-out; }
+.radar.running.found::after { background: conic-gradient(from 0deg, transparent 0 75%, rgba(255,120,110,.6) 100%); }
 .num.tick { display: inline-block; animation: pop .35s both; } /* the number is re-created each time it changes, so it pops */
 
 /* report: attack success rate as a filling ring */
@@ -297,6 +301,8 @@ tr:last-child td { border-bottom: 0; }
 @keyframes nudge { 0%, 100% { transform: none; } 50% { transform: translateY(5px); } }
 @keyframes type { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes fill { from { --fill: 0; } }
+@keyframes drift { to { transform: translate(12vmax, 8vmax) scale(1.15); } }
+@keyframes alert { 0%, 100% { transform: none; } 20% { transform: rotate(-8deg) scale(1.08); } 40% { transform: rotate(7deg) scale(1.08); } 60% { transform: rotate(-4deg); } }
 
 /* people who asked their system for less motion get everything instantly */
 @media (prefers-reduced-motion: reduce) {

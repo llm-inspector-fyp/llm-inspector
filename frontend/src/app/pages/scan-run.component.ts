@@ -28,8 +28,11 @@ import { StepsComponent } from './steps.component';
     @if (scan(); as s) {
       <div class="card with-art">
         <!-- radar sweep while the scan runs -->
-        <div class="radar" [class.running]="s.status === 'running'" [class.found]="s.status !== 'running' && count('successful_attack') > 0">
-          <img [src]="pose()" alt="">
+        <div class="radar" [class.running]="s.status === 'running'" [class.found]="count('successful_attack') > 0">
+          @for (n of [count('successful_attack')]; track n) {
+            <!-- re-created whenever a new attack succeeds, so the alert shake plays again -->
+            <img [src]="pose()" [class.alerted]="n > 0" alt="">
+          }
         </div>
         <div>
         <div class="row spread" style="margin-bottom:10px">
@@ -103,8 +106,9 @@ export class ScanRunComponent implements OnInit, OnDestroy {
   /** Mascot picture: scanning while running, then "found" or "all clear". */
   pose = computed(() => {
     const s = this.scan();
-    if (!s || s.status === 'running') return 'mascot-scan.jpg';
-    return this.count('successful_attack') > 0 ? 'mascot-found.jpg' : 'mascot-clear.jpg';
+    const found = this.count('successful_attack') > 0;
+    if (found) return 'mascot-found.jpg';
+    return !s || s.status === 'running' ? 'mascot-scan.jpg' : 'mascot-clear.jpg';
   });
 
   ngOnInit() {

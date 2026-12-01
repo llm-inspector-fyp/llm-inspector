@@ -52,9 +52,12 @@ const ATTACKS = [
         </div>
 
         <div class="intro-art">
-          <img #art [src]="theme.theme() === 'dark' ? 'intro-dark.jpg' : 'intro-light.jpg'"
+          <img #art [src]="theme.theme() === 'dark' ? 'intro-dark.webp' : 'intro-light.jpg'"
                alt="LLM Inspector mascot: a brain in an inspector's cap holding a magnifying glass">
         </div>
+
+        <!-- glowing rim that follows the lens edge while we pass through it -->
+        <div class="lens-ring" #ring aria-hidden="true"></div>
 
         <div class="scroll-hint" aria-hidden="true">Scroll to inspect <span>↓</span></div>
 
@@ -119,11 +122,14 @@ export class LandingComponent implements OnInit, OnDestroy {
   private intro = viewChild.required<ElementRef<HTMLElement>>('intro');
   private art = viewChild.required<ElementRef<HTMLImageElement>>('art');
   private inside = viewChild.required<ElementRef<HTMLElement>>('inside');
+  private ring = viewChild.required<ElementRef<HTMLElement>>('ring');
 
   attacks = ATTACKS;
   shown = signal(0); // how many terminal lines are visible
   reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   private frame = 0;
+  private target = 0; // scroll position of the intro, 0 → 1
+  private p = 0;      // eased value that follows target, so the zoom glides instead of jumping
 
   constructor() {
     // a logged-in user goes straight to their targets
@@ -137,7 +143,9 @@ export class LandingComponent implements OnInit, OnDestroy {
       window.addEventListener('scroll', this.onScroll, { passive: true });
       window.addEventListener('resize', this.onScroll);
     });
-    requestAnimationFrame(() => this.update());
+    this.measure();
+    this.p = this.target;
+    this.frame = requestAnimationFrame(this.tick);
   }
 
   ngOnDestroy() {
@@ -147,23 +155,37 @@ export class LandingComponent implements OnInit, OnDestroy {
   }
 
   private onScroll = () => {
+    this.measure();
     cancelAnimationFrame(this.frame);
-    this.frame = requestAnimationFrame(() => this.update());
+    this.frame = requestAnimationFrame(this.tick);
   };
 
-  /** Moves the intro animation to match how far the intro section has been scrolled (0 → 1). */
-  private update() {
+  /** How far the intro section has been scrolled (0 → 1). */
+  private measure() {
+    const rect = this.intro().nativeElement.getBoundingClientRect();
+    const scrollable = rect.height - innerHeight;
+    this.target = scrollable > 0 ? clamp(-rect.top / scrollable) : 0;
+  }
+
+  /** Each frame, move p a little closer to the scroll position, then redraw; stops once caught up. */
+  private tick = () => {
+    this.p += (this.target - this.p) * 0.14;
+    if (Math.abs(this.target - this.p) < 0.0005) this.p = this.target;
+    this.update(this.p);
+    if (this.p !== this.target) this.frame = requestAnimationFrame(this.tick);
+  };
+
+  /** Draws the intro for progress p (0 → 1). */
+  private update(p: number) {
     const section = this.intro().nativeElement;
     const img = this.art().nativeElement;
     const inside = this.inside().nativeElement;
-    const rect = section.getBoundingClientRect();
-    const scrollable = rect.height - innerHeight;
-    const p = scrollable > 0 ? clamp(-rect.top / scrollable) : 0;
+    const ring = this.ring().nativeElement;
 
     // 1. zoom into the lens: the lens is the transform origin, so it stays still while everything grows around it
     const lens = LENS[this.theme.theme()];
     const zoom = easeIn(clamp((p - 0.05) / 0.5));
-    const scale = 1 + zoom * 11;
+    const scale = 1 + zoom * 4.5; // the picture blurs if it grows much more; the opening lens takes over from here
     img.style.transformOrigin = `${lens.x * 100}% ${lens.y * 100}%`;
     img.style.transform = `scale(${scale})`;
     section.style.setProperty('--p', p.toFixed(3));
@@ -178,6 +200,11 @@ export class LandingComponent implements OnInit, OnDestroy {
     const radius = p < 0.25 ? 0 : lensRadius + open * cover;
     inside.style.clipPath = `circle(${radius.toFixed(1)}px at ${cx.toFixed(1)}px ${cy.toFixed(1)}px)`;
     inside.style.opacity = String(clamp((p - 0.25) / 0.1));
+    inside.style.setProperty('--open', open.toFixed(3));
+
+    ring.style.width = ring.style.height = `${(radius * 2).toFixed(1)}px`;
+    ring.style.transform = `translate(${(cx - radius).toFixed(1)}px, ${(cy - radius).toFixed(1)}px)`;
+    ring.style.opacity = String(p < 0.25 ? 0 : clamp((p - 0.25) / 0.08) * (1 - open));
 
     // 3. attack lines appear one by one once the lens is open
     const lines = Math.floor(clamp((p - 0.66) / 0.28) * (ATTACKS.length + 0.99));

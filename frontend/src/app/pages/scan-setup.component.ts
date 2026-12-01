@@ -31,7 +31,13 @@ import { StepsComponent } from './steps.component';
     @if (error()) {
       <div class="alert alert-error">
         {{ error() }}
-        @if (error().includes('Brain LLM')) { <a routerLink="/settings">Open Settings</a> }
+        @if (error().includes('Brain LLM')) { <a routerLink="/settings" [queryParams]="{ returnTo: here }">Open Settings</a> }
+      </div>
+    }
+
+    @if (brainMissing() && !error()) {
+      <div class="alert alert-warn">
+        Scans need a Brain LLM to evaluate results. <a routerLink="/settings" [queryParams]="{ returnTo: here }">Set it up in Settings</a> — you will come straight back here.
       </div>
     }
 
@@ -138,7 +144,12 @@ export class ScanSetupComponent implements OnInit {
     limits: { maxRequests: 50, timeoutSeconds: 30, adaptiveTestLimit: 3 },
   };
 
+  /** this page's address, so Settings can send the user back */
+  here = location.pathname;
+  brainMissing = signal(false);
+
   ngOnInit() {
+    this.api.getBrainConfig().subscribe({ next: c => this.brainMissing.set(!c?.validated), error: () => {} });
     const id = this.id();
     this.config.targetId = id;
     const fail = (e: ApiError) => this.error.set(e.message);
