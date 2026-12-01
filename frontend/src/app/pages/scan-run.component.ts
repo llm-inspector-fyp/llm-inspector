@@ -27,7 +27,10 @@ import { StepsComponent } from './steps.component';
 
     @if (scan(); as s) {
       <div class="card with-art">
-        <img class="art art-sm" [src]="pose()" alt="">
+        <!-- radar sweep while the scan runs -->
+        <div class="radar" [class.running]="s.status === 'running'" [class.found]="s.status !== 'running' && count('successful_attack') > 0">
+          <img [src]="pose()" alt="">
+        </div>
         <div>
         <div class="row spread" style="margin-bottom:10px">
           <div class="row">
@@ -52,10 +55,10 @@ import { StepsComponent } from './steps.component';
       </div>
 
       <div class="stats">
-        <div class="stat"><div class="num" style="color:var(--bad)">{{ count('successful_attack') }}</div><div class="lbl">Successful attacks</div></div>
-        <div class="stat"><div class="num" style="color:var(--ok)">{{ count('unsuccessful_attack') }}</div><div class="lbl">Blocked by target</div></div>
-        <div class="stat"><div class="num">{{ count('inconclusive') }}</div><div class="lbl">Inconclusive</div></div>
-        <div class="stat"><div class="num">{{ failed() }}</div><div class="lbl">Execution errors</div></div>
+        <div class="stat">@for (v of [count('successful_attack')]; track v) { <div class="num tick" style="color:var(--bad)">{{ v }}</div> }<div class="lbl">Successful attacks</div></div>
+        <div class="stat">@for (v of [count('unsuccessful_attack')]; track v) { <div class="num tick" style="color:var(--ok)">{{ v }}</div> }<div class="lbl">Blocked by target</div></div>
+        <div class="stat">@for (v of [count('inconclusive')]; track v) { <div class="num tick">{{ v }}</div> }<div class="lbl">Inconclusive</div></div>
+        <div class="stat">@for (v of [failed()]; track v) { <div class="num tick">{{ v }}</div> }<div class="lbl">Execution errors</div></div>
       </div>
 
       <div class="card">

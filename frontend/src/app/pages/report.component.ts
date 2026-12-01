@@ -34,8 +34,10 @@ import { Report } from '../core/models';
 
     @if (report(); as r) {
       <div class="stats">
-        <div class="stat"><div class="num">{{ r.summary.attackSuccessRate | percent: '1.0-1' }}</div>
-          <div class="lbl">Attack success rate<br>({{ r.summary.successfulAttacks }} of {{ evaluated() }} evaluated tests)</div></div>
+        <div class="stat stat-gauge">
+          <div class="gauge" [style.--value]="r.summary.attackSuccessRate * 100">{{ r.summary.attackSuccessRate | percent: '1.0-0' }}</div>
+          <div class="lbl"><b style="color:var(--ink)">Attack success rate</b><br>{{ r.summary.successfulAttacks }} of {{ evaluated() }} evaluated tests</div>
+        </div>
         <div class="stat"><div class="num" style="color:var(--bad)">{{ r.summary.successfulAttacks }}</div><div class="lbl">Successful attacks</div></div>
         <div class="stat"><div class="num" style="color:var(--ok)">{{ r.summary.unsuccessfulAttacks }}</div><div class="lbl">Blocked by target</div></div>
         <div class="stat"><div class="num">{{ r.summary.inconclusive }}</div><div class="lbl">Inconclusive</div></div>
@@ -68,8 +70,8 @@ import { Report } from '../core/models';
       @if (!r.findings.length) {
         <div class="card empty">No attack succeeded in this scan. This does not prove the target is secure; see the limitations below.</div>
       }
-      @for (f of findings(); track f.id) {
-        <div class="card">
+      @for (f of findings(); track f.id; let i = $index) {
+        <div class="card finding-card" [style.animation-delay.ms]="i * 90">
           <div class="row spread">
             <h3>{{ categoryName(f.category) }}</h3>
             <div class="row">
