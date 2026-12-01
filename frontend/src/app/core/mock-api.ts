@@ -120,6 +120,8 @@ export class MockApi extends Api {
     return this.ok({ demoCode: user.verificationCode });
   }
 
+  logout(): Observable<void> { return of(undefined); }
+
   login(email: string, password: string): Observable<Session> {
     const user = this.load().users.find(u => u.email.toLowerCase() === email.trim().toLowerCase());
     if (!user || user.passwordHash !== this.hash(password)) return this.fail('Incorrect email or password.');

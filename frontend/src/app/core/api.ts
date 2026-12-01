@@ -15,7 +15,7 @@ export class ApiError extends Error {
  * Everything the screens need from the backend, in one place.
  * Two classes implement it:
  *   - MockApi  : keeps data in the browser, so the UI works without a backend.
- *   - HttpApi  : calls the Flask backend.
+ *   - HttpApi  : calls the FastAPI backend (Nalain's repo).
  * app.config.ts chooses which one is used (see core/config.ts).
  */
 export abstract class Api {
@@ -24,6 +24,7 @@ export abstract class Api {
   abstract verifyEmail(email: string, code: string): Observable<void>;
   abstract resendVerification(email: string): Observable<VerificationInfo>;
   abstract login(email: string, password: string): Observable<Session>;
+  abstract logout(): Observable<void>;
 
   // UC-02 Register Target LLM
   abstract listTargets(): Observable<Target[]>;

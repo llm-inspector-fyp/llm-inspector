@@ -39,7 +39,7 @@ import { StepsComponent } from './steps.component';
         <div class="row spread" style="margin-bottom:10px">
           <div class="row">
             <span class="badge {{ s.status }}">{{ s.status }}</span>
-            <b>{{ done() }} of {{ s.tests.length }} tests finished</b>
+            <b>{{ done() }} of {{ (s.total ?? 0) > s.tests.length ? s.total : s.tests.length }} tests finished</b>
           </div>
           <div class="row">
             @if (s.status === 'running') {
@@ -67,13 +67,14 @@ import { StepsComponent } from './steps.component';
 
       <div class="card">
         <h2>Tests</h2>
+        @if (!s.tests.length) { <p class="muted">Waiting for the first probe to finish…</p> }
         <table>
           <thead><tr><th>#</th><th>Category</th><th>Test</th><th>Tool</th><th>Status</th><th>Outcome</th></tr></thead>
           <tbody>
             @for (t of s.tests; track t.id; let i = $index) {
               <tr>
                 <td class="muted">{{ i + 1 }}</td>
-                <td><span class="row" style="gap:8px;flex-wrap:nowrap"><app-icon [name]="ui[t.category].icon" [size]="16" /> {{ categoryName(t.category) }}</span></td>
+                <td><span class="row" style="gap:8px;flex-wrap:nowrap"><app-icon [name]="ui[t.category]?.icon ?? 'info'" [size]="16" /> {{ categoryName(t.category) }}</span></td>
                 <td>{{ t.name }} @if (t.adaptive) { <span class="badge running">adaptive</span> }</td>
                 <td>{{ t.tool }}</td>
                 <td><span class="badge {{ t.status }}">{{ t.status }}</span></td>
@@ -83,6 +84,14 @@ import { StepsComponent } from './steps.component';
           </tbody>
         </table>
       </div>
+
+      @if (s.log) {
+        <div class="card">
+          <h2>Engine log</h2>
+          @if (s.error) { <div class="alert alert-error">{{ s.error }}</div> }
+          <pre class="engine-log">{{ s.log }}</pre>
+        </div>
+      }
     } @else if (!error()) {
       <div class="card empty">Loading scan…</div>
     }
@@ -102,7 +111,8 @@ export class ScanRunComponent implements OnInit, OnDestroy {
   failed = computed(() => this.scan()?.tests.filter(t => t.status === 'failed').length ?? 0);
   percent = computed(() => {
     const s = this.scan();
-    return s && s.tests.length ? (this.done() / s.tests.length) * 100 : 0;
+    const total = Math.max(s?.total ?? 0, s?.tests.length ?? 0);
+    return total ? (this.done() / total) * 100 : 0;
   });
 
   /** Mascot picture: scanning while running, then "found" or "all clear". */
@@ -141,7 +151,7 @@ export class ScanRunComponent implements OnInit, OnDestroy {
   }
 
   count(outcome: string) { return this.scan()?.tests.filter(t => t.outcome === outcome).length ?? 0; }
-  categoryName(id: string) { return CATALOG.categories.find(c => c.id === id)?.name ?? id; }
+  categoryName(id: string) { return CATALOG.categories.find(c => c.id === id)?.name ?? (id || 'Other'); }
   label(outcome: string) {
     return outcome === 'successful_attack' ? 'attack succeeded' : outcome === 'unsuccessful_attack' ? 'blocked' : 'inconclusive';
   }

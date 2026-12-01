@@ -30,7 +30,7 @@ import { ScanRun } from '../core/models';
     } @else {
       <div class="card">
         <table>
-          <thead><tr><th>Scan</th><th>Target</th><th>Started</th><th>Status</th><th>Tests</th><th>Successful attacks</th><th></th></tr></thead>
+          <thead><tr><th>Scan</th><th>Target</th><th>Started</th><th>Status</th><th>Tests</th><th>Findings</th><th></th></tr></thead>
           <tbody>
             @for (s of scans(); track s.id) {
               <tr>
@@ -38,8 +38,8 @@ import { ScanRun } from '../core/models';
                 <td>{{ s.targetName }}</td>
                 <td>{{ s.startedAt | date: 'd MMM y, h:mm a' }}</td>
                 <td><span class="badge {{ s.status }}">{{ s.status }}</span></td>
-                <td>{{ s.tests.length }}</td>
-                <td>{{ attacks(s) }}</td>
+                <td>{{ s.testCount ?? s.tests.length }}</td>
+                <td>{{ s.findingCount ?? attacks(s) }}</td>
                 <td>
                   @if (s.status === 'running') {
                     <a class="btn btn-small" [routerLink]="['/scans', s.id]">Watch progress</a>

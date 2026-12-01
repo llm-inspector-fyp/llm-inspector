@@ -20,7 +20,7 @@ import { IconComponent } from '../core/icon';
                   [style.--o]="offset(i)" [style.--tint]="tints[i % tints.length]"
                   [attr.aria-hidden]="hidden(i)" [attr.tabindex]="hidden(i) ? -1 : 0"
                   (click)="active.set(i)">
-            <span class="row" style="justify-content:space-between"><app-icon [name]="ui[c.id].icon" [size]="26" /><span class="arc-id">{{ c.id }}</span></span>
+            <span class="row" style="justify-content:space-between"><app-icon [name]="ui[c.id]?.icon ?? 'info'" [size]="26" /><span class="arc-id">{{ c.id }}</span></span>
             <b>{{ c.name }}</b>
             <span class="arc-sev">{{ c.severity }} severity</span>
           </button>

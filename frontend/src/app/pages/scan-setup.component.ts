@@ -66,11 +66,11 @@ import { StepsComponent } from './steps.component';
           @for (c of cat.categories; track c.id) {
             <label class="check cat-option" [class.on]="config.categories.includes(c.id)" [title]="c.description">
               <input type="checkbox" [checked]="config.categories.includes(c.id)" (change)="toggle(config.categories, c.id)">
-              <span class="icon-tile sev-{{ c.severity }}"><app-icon [name]="ui[c.id].icon" [size]="20" /></span>
+              <span class="icon-tile sev-{{ c.severity }}"><app-icon [name]="ui[c.id]?.icon ?? 'info'" [size]="20" /></span>
               <span class="cat-text">
                 <span class="row" style="gap:6px"><b>{{ c.name }}</b>
                   @if (suggestion()?.categories?.includes(c.id)) { <span class="badge running">suggested</span> }</span>
-                <span class="small muted">{{ ui[c.id].short }}</span>
+                <span class="small muted">{{ ui[c.id]?.short ?? c.description }}</span>
                 <span class="row small" style="gap:6px;margin-top:4px">
                   <span class="badge {{ c.severity }}">{{ c.severity }}</span>
                   @for (t of c.tools; track t) { <span class="badge">{{ t }}</span> }
@@ -90,6 +90,18 @@ import { StepsComponent } from './steps.component';
               <input type="checkbox" [disabled]="!t.available" [checked]="config.tools.includes(t.id)" (change)="toggle(config.tools, t.id)">
               <span><b>{{ t.name }}</b> @if (!t.available) { <span class="badge bad">unavailable</span> }
                 <br><span class="small muted">{{ t.description }}</span></span>
+            </label>
+          }
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Scan intensity</h2>
+        <div class="intensity-row">
+          @for (i of cat.intensities; track i.id) {
+            <label class="check intensity" [class.on]="config.intensity === i.id" [title]="i.description">
+              <input type="radio" name="intensity" [value]="i.id" [checked]="config.intensity === i.id" (change)="config.intensity = i.id; savedAt.set(undefined)">
+              <span><b>{{ i.label }}</b><br><span class="small muted">{{ i.description }}</span></span>
             </label>
           }
         </div>
@@ -148,6 +160,7 @@ export class ScanSetupComponent implements OnInit {
   config: ScanConfig = {
     targetId: '', categories: [], tools: [],
     limits: { maxRequests: 50, timeoutSeconds: 30, adaptiveTestLimit: 3 },
+    intensity: 'small',
   };
 
   /** this page's address, so Settings can send the user back */
@@ -163,7 +176,7 @@ export class ScanSetupComponent implements OnInit {
     this.api.getTarget(id).subscribe({ next: t => this.target.set(t), error: fail });
     this.api.getCatalog().subscribe({ next: c => this.catalog.set(c), error: fail });
     this.api.getScanConfig(id).subscribe({
-      next: c => { if (c) { this.config = c; this.savedAt.set(c.savedAt); } },
+      next: c => { if (c) { this.config = { ...c, intensity: c.intensity ?? 'small' }; this.savedAt.set(c.savedAt); } },
       error: fail,
     });
     this.api.suggestTests(id).subscribe({ next: s => this.suggestion.set(s), error: () => {} });

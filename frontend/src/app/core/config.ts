@@ -1,9 +1,16 @@
-// One switch for the whole app.
-// true  -> MockApi: data lives in the browser, no backend needed.
-// false -> HttpApi: calls the Flask backend at apiBaseUrl.
+// Where the data comes from, chosen on the login page and remembered in this browser:
+//   demo -> MockApi: data lives in the browser, no backend needed (the default).
+//   real -> HttpApi: calls the FastAPI backend at apiBaseUrl (start it on port 8000).
+export const MODE_KEY = 'llm_inspector_mode';
+
+function savedMode() {
+  try { return localStorage.getItem(MODE_KEY); } catch { return null; }
+}
+
 export const APP_CONFIG = {
-  useMockApi: true,
+  useMockApi: savedMode() !== 'real',
   // Show the "Fill example" buttons on the forms (handy for demos and testing).
   showExampleButtons: true,
-  apiBaseUrl: 'http://localhost:5000/api',
+  // '/api' is forwarded to the FastAPI backend on port 8000 by proxy.conf.json (npm start)
+  apiBaseUrl: '/api/v1',
 };

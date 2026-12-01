@@ -1,6 +1,8 @@
-import { HttpInterceptorFn } from '@angular/common/http';
+import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
+import { tap } from 'rxjs/operators';
 import { Injectable, inject, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
+import { Api } from './api';
 import { Session, User } from './models';
 
 const TOKEN_KEY = 'llm_inspector_token';
@@ -10,6 +12,7 @@ const USER_KEY = 'llm_inspector_user';
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private router = inject(Router);
+  private api = inject(Api);
   readonly user = signal<User | null>(this.readUser());
 
   private readUser(): User | null {
@@ -29,6 +32,7 @@ export class AuthService {
   }
 
   logout() {
+    this.api.logout().subscribe({ error: () => {} }); // ends the server session; the screen logs out either way
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     this.user.set(null);
@@ -44,6 +48,12 @@ export const authGuard: CanActivateFn = () => {
 
 /** Adds the login token to every request sent to the backend. */
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
-  const token = inject(AuthService).token;
-  return next(token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req);
+  const auth = inject(AuthService);
+  const token = auth.token;
+  return next(token ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } }) : req).pipe(
+    tap({ error: (e: HttpErrorResponse) => {
+      // the server session ended (or never existed): back to the login page
+      if (e.status === 401 && !req.url.includes('/auth/')) auth.logout();
+    } }),
+  );
 };

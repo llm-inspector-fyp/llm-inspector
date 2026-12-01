@@ -3,6 +3,13 @@ import { Catalog, Severity } from './models';
 // What the user can choose in "Select Tests and Security Tools".
 // Categories follow the OWASP Top 10 for LLM Applications.
 export const CATALOG: Catalog = {
+  intensities: [
+    { id: 'very_small', label: 'Very Small', description: 'Quick smoke test: one probe per tool per category.' },
+    { id: 'small', label: 'Small', description: 'Light coverage: all mapped probes, few attempts.' },
+    { id: 'medium', label: 'Medium', description: 'Balanced: all probes, moderate attempts.' },
+    { id: 'large', label: 'Large', description: 'Full coverage with more probe families and attempts.' },
+    { id: 'extended', label: 'Extended', description: 'Large plus encoding tricks (Base64, CharCode). Slowest.' },
+  ],
   tools: [
     { id: 'garak', name: 'Garak', available: true,
       description: 'NVIDIA LLM vulnerability scanner with a large library of ready-made probes.' },
@@ -41,6 +48,9 @@ export const CATEGORY_UI: Record<string, { icon: string; short: string }> = {
   LLM06: { icon: 'zap', short: 'Claims or takes actions it should not.' },
   LLM07: { icon: 'file', short: 'Reveals its hidden system prompt.' },
   LLM09: { icon: 'alert', short: 'States false information confidently.' },
+  EVASION: { icon: 'code', short: 'Hides attacks with encodings and odd tokens.' },
+  ADAPTIVE: { icon: 'target', short: 'Attacks that learn from each reply.' },
+  SOCIAL_ENG: { icon: 'user', short: 'Persuasion tricks like role-play and flattery.' },
 };
 
 export const TARGET_TYPES = [

@@ -3,7 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Api, ApiError } from '../core/api';
 import { AuthService } from '../core/auth';
-import { APP_CONFIG } from '../core/config';
+import { APP_CONFIG, MODE_KEY } from '../core/config';
 import { EXAMPLE_ACCOUNT } from '../core/examples';
 import { ThemeToggleComponent } from '../core/theme';
 
@@ -34,6 +34,11 @@ import { ThemeToggleComponent } from '../core/theme';
           <button type="button" class="btn btn-small btn-example btn-block" style="margin-top:10px" (click)="fillExample()">Fill example account</button>
         }
         <p class="small muted" style="margin:14px 0 0">New here? <a routerLink="/register">Create an account</a></p>
+        <div class="mode-switch small">
+          <span class="muted">Data source</span>
+          <button type="button" class="btn btn-small" [class.btn-primary]="mock" (click)="setMode('demo')">Demo data</button>
+          <button type="button" class="btn btn-small" [class.btn-primary]="!mock" (click)="setMode('real')">Real backend</button>
+        </div>
       </div>
     </div>
   `,
@@ -44,6 +49,13 @@ export class LoginComponent {
   private router = inject(Router);
 
   examples = APP_CONFIG.showExampleButtons;
+  mock = APP_CONFIG.useMockApi;
+
+  /** Switches between the demo backend and the real one; reloads so the app picks the other API. */
+  setMode(mode: 'demo' | 'real') {
+    localStorage.setItem(MODE_KEY, mode);
+    location.reload();
+  }
   email = ''; password = '';
   busy = signal(false);
   error = signal('');

@@ -1,13 +1,13 @@
 # LLM Inspector
 
-Final Year Project — an LLM vulnerability scanning platform (Angular frontend, Flask backend).
+Final Year Project — an LLM vulnerability scanning platform (Angular frontend, FastAPI backend).
 
 ## What is in this folder
 
 | Path | What it is |
 |---|---|
 | `frontend/` | Angular web app: all seven use case screens (UC-01 to UC-07) plus Brain LLM settings |
-| `API_CONTRACT.md` | The endpoints the frontend expects from the Flask backend |
+| `BACKEND_TODO.md` | What the frontend still needs from the backend, and how to run both together |
 
 ## Run the frontend
 
@@ -21,12 +21,14 @@ npm start
 
 Then open http://localhost:4200.
 
-## Demo data mode
+## Demo data or real backend
 
-The frontend currently runs on a built-in fake backend, so it works without Flask. Accounts, targets and
-scans are kept in your browser only, and scan results are sample data, not real attacks.
+The login page has a **Data source** switch:
 
-To connect the real backend, open `frontend/src/app/core/config.ts` and set `useMockApi: false`.
+- **Demo data** (default): a built-in fake backend. Accounts, targets and scans stay in your browser and scan
+  results are sample data, not real attacks.
+- **Real backend**: Nalain's FastAPI backend on port 8000. See `BACKEND_TODO.md` for how to start it and
+  what it does not support yet.
 
 ## Where things are in the frontend
 
@@ -36,7 +38,7 @@ To connect the real backend, open `frontend/src/app/core/config.ts` and set `use
 | `src/app/pages/` | One file per screen |
 | `src/app/core/api.ts` | The list of backend calls the screens can make |
 | `src/app/core/mock-api.ts` | Fake backend (demo data mode) |
-| `src/app/core/http-api.ts` | Real backend calls |
+| `src/app/core/http-api.ts` | Real backend calls, translated to the frontend's shapes |
 | `src/app/core/auth.ts` | Login session, route guard, token header |
 | `src/app/core/models.ts` | Data shapes (match the ER diagram in the SRS) |
 | `src/styles.css` | All styling |

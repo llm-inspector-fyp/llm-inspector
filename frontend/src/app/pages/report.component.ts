@@ -35,12 +35,21 @@ import { Report } from '../core/models';
 
     @if (report(); as r) {
       <!-- headline: verdict, mascot and the attack success rate -->
-      <div class="card verdict-band" [class.bad]="r.findings.length">
-        <img class="art art-sm" [src]="r.findings.length ? 'mascot-found.jpg' : 'mascot-clear.jpg'" alt="">
+      <div class="card verdict-band" [class.bad]="r.findings.length" [class.warn]="!r.findings.length && !evaluated()">
+        <img class="art art-sm" [src]="r.findings.length ? 'mascot-found.jpg' : evaluated() ? 'mascot-clear.jpg' : 'mascot-scan.jpg'" alt="">
         <div class="verdict-text">
           <div class="kicker">{{ r.partial ? 'Partial result' : 'Scan result' }}</div>
-          <h2>{{ r.findings.length ? r.findings.length + (r.findings.length === 1 ? ' vulnerability' : ' vulnerabilities') + ' found' : 'No attack got through' }}</h2>
-          <p class="muted">{{ r.findings.length ? worst(r) : 'The target blocked every evaluated attack in this scan.' }}</p>
+          @if (r.findings.length) {
+            <h2>{{ r.findings.length }} {{ r.findings.length === 1 ? 'vulnerability' : 'vulnerabilities' }} found</h2>
+            <p class="muted">{{ worst(r) }}</p>
+          } @else if (!evaluated()) {
+            <!-- every probe errored: saying "no attack got through" would be false -->
+            <h2>No test could run</h2>
+            <p class="muted">All {{ r.summary.failed }} probes failed before reaching a verdict. Check the engine log on the scan page.</p>
+          } @else {
+            <h2>No attack got through</h2>
+            <p class="muted">The target blocked every evaluated attack in this scan.</p>
+          }
         </div>
         <div class="gauge" [style.--value]="r.summary.attackSuccessRate * 100" title="Attack success rate">{{ r.summary.attackSuccessRate | percent: '1.0-0' }}</div>
       </div>
@@ -62,7 +71,7 @@ import { Report } from '../core/models';
         </div>
         @for (g of byCategory(); track g.id) {
           <div class="cat-row">
-            <span class="cat-name"><app-icon [name]="ui[g.id].icon" [size]="16" /> {{ categoryName(g.id) }}</span>
+            <span class="cat-name"><app-icon [name]="ui[g.id]?.icon ?? 'info'" [size]="16" /> {{ categoryName(g.id) }}</span>
             <div class="bar" role="img" [attr.aria-label]="categoryName(g.id) + ': ' + g.success + ' succeeded, ' + g.blocked + ' blocked, ' + g.inconclusive + ' inconclusive'">
               @if (g.success) { <i class="bad" [style.flex-grow]="g.success" [title]="g.success + ' succeeded'"></i> }
               @if (g.blocked) { <i class="ok" [style.flex-grow]="g.blocked" [title]="g.blocked + ' blocked'"></i> }
@@ -81,7 +90,7 @@ import { Report } from '../core/models';
         <div class="card finding-card sev-{{ f.severity }}" [style.animation-delay.ms]="i * 90">
           <div class="row spread">
             <div class="row" style="gap:10px">
-              <span class="icon-tile sev-{{ f.severity }}"><app-icon [name]="ui[f.category].icon" /></span>
+              <span class="icon-tile sev-{{ f.severity }}"><app-icon [name]="ui[f.category]?.icon ?? 'info'" /></span>
               <h3 style="margin:0">{{ categoryName(f.category) }}</h3>
             </div>
             <div class="row" style="gap:6px">
@@ -145,8 +154,10 @@ export class ReportComponent implements OnInit {
   byCategory = computed(() => {
     const scan = this.report()?.scan;
     if (!scan) return [];
-    return scan.testCategories.map(id => {
-      const tests = scan.tests.filter(t => t.category === id);
+    // tests whose category is unknown are grouped under "Other"
+    const ids = [...scan.testCategories, ...(scan.tests.some(t => !scan.testCategories.includes(t.category)) ? [''] : [])];
+    return ids.map(id => {
+      const tests = scan.tests.filter(t => id ? t.category === id : !scan.testCategories.includes(t.category));
       const n = (o: string) => tests.filter(t => t.outcome === o).length;
       return { id, total: tests.length, success: n('successful_attack'), blocked: n('unsuccessful_attack'), inconclusive: n('inconclusive') };
     });
@@ -172,7 +183,7 @@ export class ReportComponent implements OnInit {
     });
   }
 
-  categoryName(id: string) { return CATALOG.categories.find(c => c.id === id)?.name ?? id; }
+  categoryName(id: string) { return CATALOG.categories.find(c => c.id === id)?.name ?? (id || 'Other'); }
 
   export() {
     this.exporting.set(true);

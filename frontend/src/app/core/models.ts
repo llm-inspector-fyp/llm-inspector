@@ -102,9 +102,16 @@ export interface SecurityTool {
   available: boolean;
 }
 
+export interface ScanIntensity {
+  id: string;
+  label: string;
+  description: string;
+}
+
 export interface Catalog {
   categories: TestCategory[];
   tools: SecurityTool[];
+  intensities: ScanIntensity[];
 }
 
 export interface TestSuggestion {
@@ -124,6 +131,7 @@ export interface ScanConfig {
   categories: string[];
   tools: string[];
   limits: ScanLimits;
+  intensity: string; // how thorough the scan is: very_small … extended
   savedAt?: string;
 }
 
@@ -156,6 +164,14 @@ export interface ScanRun {
   startedAt: string;
   finishedAt?: string;
   tests: ScanTest[];
+  /** planned number of tests, when known before they run */
+  total?: number;
+  /** live log lines from the scan engine (real backend only) */
+  log?: string;
+  /** counts for the history list, when the list does not include every test */
+  testCount?: number;
+  findingCount?: number;
+  error?: string;
 }
 
 // ---------- Report (UC-06, UC-07) ----------
