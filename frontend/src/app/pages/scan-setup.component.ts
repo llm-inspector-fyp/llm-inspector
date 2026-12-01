@@ -2,6 +2,8 @@ import { Component, OnInit, inject, input, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Api, ApiError } from '../core/api';
+import { CATEGORY_UI } from '../core/catalog';
+import { IconComponent } from '../core/icon';
 import { Catalog, ScanConfig, Target, TestCategory, TestSuggestion } from '../core/models';
 import { StepsComponent } from './steps.component';
 
@@ -12,7 +14,7 @@ import { StepsComponent } from './steps.component';
  */
 @Component({
   selector: 'app-scan-setup',
-  imports: [FormsModule, RouterLink, StepsComponent],
+  imports: [FormsModule, RouterLink, StepsComponent, IconComponent],
   template: `
     <div class="page-head">
       <div>
@@ -62,13 +64,17 @@ import { StepsComponent } from './steps.component';
         @if (fields()['categories']) { <div class="field-error" style="margin-bottom:8px">{{ fields()['categories'] }}</div> }
         <div class="grid-2">
           @for (c of cat.categories; track c.id) {
-            <label class="check" [class.on]="config.categories.includes(c.id)">
+            <label class="check cat-option" [class.on]="config.categories.includes(c.id)" [title]="c.description">
               <input type="checkbox" [checked]="config.categories.includes(c.id)" (change)="toggle(config.categories, c.id)">
-              <span>
-                <b>{{ c.name }}</b> <span class="badge {{ c.severity }}">{{ c.severity }}</span>
-                @if (suggestion()?.categories?.includes(c.id)) { <span class="badge running">suggested</span> }
-                <br><span class="small muted">{{ c.description }}</span>
-                <br><span class="small muted">Tools: {{ toolNames(c) }}</span>
+              <span class="icon-tile sev-{{ c.severity }}"><app-icon [name]="ui[c.id].icon" [size]="20" /></span>
+              <span class="cat-text">
+                <span class="row" style="gap:6px"><b>{{ c.name }}</b>
+                  @if (suggestion()?.categories?.includes(c.id)) { <span class="badge running">suggested</span> }</span>
+                <span class="small muted">{{ ui[c.id].short }}</span>
+                <span class="row small" style="gap:6px;margin-top:4px">
+                  <span class="badge {{ c.severity }}">{{ c.severity }}</span>
+                  @for (t of c.tools; track t) { <span class="badge">{{ t }}</span> }
+                </span>
               </span>
             </label>
           }
@@ -146,6 +152,7 @@ export class ScanSetupComponent implements OnInit {
 
   /** this page's address, so Settings can send the user back */
   here = location.pathname;
+  ui = CATEGORY_UI;
   brainMissing = signal(false);
 
   ngOnInit() {

@@ -1,5 +1,6 @@
 import { Component, OnDestroy, OnInit, computed, signal } from '@angular/core';
-import { CATALOG } from '../core/catalog';
+import { CATALOG, CATEGORY_UI } from '../core/catalog';
+import { IconComponent } from '../core/icon';
 
 /**
  * The vulnerability categories as cards fanned out on an arc, like a wheel.
@@ -7,6 +8,7 @@ import { CATALOG } from '../core/catalog';
  */
 @Component({
   selector: 'app-category-arc',
+  imports: [IconComponent],
   template: `
     <div class="arc" tabindex="0" aria-roledescription="carousel" aria-label="Vulnerability categories"
          (mouseenter)="paused = true" (mouseleave)="paused = false"
@@ -18,7 +20,7 @@ import { CATALOG } from '../core/catalog';
                   [style.--o]="offset(i)" [style.--tint]="tints[i % tints.length]"
                   [attr.aria-hidden]="hidden(i)" [attr.tabindex]="hidden(i) ? -1 : 0"
                   (click)="active.set(i)">
-            <span class="arc-id">{{ c.id }}</span>
+            <span class="row" style="justify-content:space-between"><app-icon [name]="ui[c.id].icon" [size]="26" /><span class="arc-id">{{ c.id }}</span></span>
             <b>{{ c.name }}</b>
             <span class="arc-sev">{{ c.severity }} severity</span>
           </button>
@@ -39,6 +41,7 @@ import { CATALOG } from '../core/catalog';
 })
 export class CategoryArcComponent implements OnInit, OnDestroy {
   categories = CATALOG.categories;
+  ui = CATEGORY_UI;
   tints = ['#a5ffd6', '#d9c6ff', '#b8f3ff', '#ffe3a8', '#ffc9d9', '#c8f7a8'];
   active = signal(0);
   current = computed(() => this.categories[this.active()]);

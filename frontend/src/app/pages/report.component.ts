@@ -2,7 +2,8 @@ import { DatePipe, PercentPipe } from '@angular/common';
 import { Component, OnInit, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api, ApiError } from '../core/api';
-import { CATALOG, SEVERITY_ORDER } from '../core/catalog';
+import { CATALOG, CATEGORY_UI, SEVERITY_ORDER } from '../core/catalog';
+import { IconComponent } from '../core/icon';
 import { Report } from '../core/models';
 
 /**
@@ -12,7 +13,7 @@ import { Report } from '../core/models';
  */
 @Component({
   selector: 'app-report',
-  imports: [RouterLink, DatePipe, PercentPipe],
+  imports: [RouterLink, DatePipe, PercentPipe, IconComponent],
   template: `
     <div class="page-head">
       <div>
@@ -33,67 +34,90 @@ import { Report } from '../core/models';
     }
 
     @if (report(); as r) {
-      <div class="stats">
-        <div class="stat stat-gauge">
-          <div class="gauge" [style.--value]="r.summary.attackSuccessRate * 100">{{ r.summary.attackSuccessRate | percent: '1.0-0' }}</div>
-          <div class="lbl"><b style="color:var(--ink)">Attack success rate</b><br>{{ r.summary.successfulAttacks }} of {{ evaluated() }} evaluated tests</div>
-        </div>
-        <div class="stat"><div class="num" style="color:var(--bad)">{{ r.summary.successfulAttacks }}</div><div class="lbl">Successful attacks</div></div>
-        <div class="stat"><div class="num" style="color:var(--ok)">{{ r.summary.unsuccessfulAttacks }}</div><div class="lbl">Blocked by target</div></div>
-        <div class="stat"><div class="num">{{ r.summary.inconclusive }}</div><div class="lbl">Inconclusive</div></div>
-        <div class="stat"><div class="num">{{ r.summary.failed }}</div><div class="lbl">Execution errors</div></div>
-        <div class="stat"><div class="num">{{ r.summary.unexecuted }}</div><div class="lbl">Not executed</div></div>
-      </div>
-
-      <div class="card">
-        <h2>Scan scope</h2>
-        <table>
-          <tbody>
-            <tr><td class="muted" style="width:200px">Target</td><td>{{ r.target.name }} ({{ r.target.model }})</td></tr>
-            <tr><td class="muted">Endpoint</td><td><code>{{ r.target.apiEndpoint }}</code></td></tr>
-            <tr><td class="muted">Categories tested</td><td>{{ categories() }}</td></tr>
-            <tr><td class="muted">Security tools</td><td>{{ r.scan.securityTools.join(', ') }}</td></tr>
-            <tr><td class="muted">Limits</td><td>{{ r.scan.limits.maxRequests }} requests · {{ r.scan.limits.timeoutSeconds }} s timeout · {{ r.scan.limits.adaptiveTestLimit }} adaptive tests</td></tr>
-            <tr><td class="muted">Started / finished</td><td>{{ r.scan.startedAt | date: 'd MMM y, h:mm:ss a' }} → {{ r.scan.finishedAt | date: 'h:mm:ss a' }}</td></tr>
-            <tr><td class="muted">Completion status</td><td><span class="badge {{ r.scan.status }}">{{ r.scan.status }}</span></td></tr>
-          </tbody>
-        </table>
-      </div>
-
-      <div class="with-art" style="margin-top:24px">
+      <!-- headline: verdict, mascot and the attack success rate -->
+      <div class="card verdict-band" [class.bad]="r.findings.length">
         <img class="art art-sm" [src]="r.findings.length ? 'mascot-found.jpg' : 'mascot-clear.jpg'" alt="">
-        <div>
-          <h2 style="margin-bottom:4px">Vulnerabilities found ({{ r.findings.length }})</h2>
-          <p class="muted">{{ r.findings.length ? 'Each one is listed below with the attack, the response and a recommendation, most severe first.' : 'None of the attacks in this scan succeeded.' }}</p>
+        <div class="verdict-text">
+          <div class="kicker">{{ r.partial ? 'Partial result' : 'Scan result' }}</div>
+          <h2>{{ r.findings.length ? r.findings.length + (r.findings.length === 1 ? ' vulnerability' : ' vulnerabilities') + ' found' : 'No attack got through' }}</h2>
+          <p class="muted">{{ r.findings.length ? worst(r) : 'The target blocked every evaluated attack in this scan.' }}</p>
         </div>
+        <div class="gauge" [style.--value]="r.summary.attackSuccessRate * 100" title="Attack success rate">{{ r.summary.attackSuccessRate | percent: '1.0-0' }}</div>
       </div>
+
+      <div class="tiles">
+        <div class="tile"><span class="icon-tile bad"><app-icon name="bug" /></span><b>{{ r.summary.successfulAttacks }}</b><span>Attacks succeeded</span></div>
+        <div class="tile"><span class="icon-tile ok"><app-icon name="shield" /></span><b>{{ r.summary.unsuccessfulAttacks }}</b><span>Blocked</span></div>
+        <div class="tile"><span class="icon-tile warn"><app-icon name="help" /></span><b>{{ r.summary.inconclusive }}</b><span>Inconclusive</span></div>
+        <div class="tile"><span class="icon-tile"><app-icon name="x" /></span><b>{{ r.summary.failed + r.summary.unexecuted }}</b><span>Errors / not run</span></div>
+      </div>
+
+      <!-- outcome of every test, grouped by category: one stacked bar each -->
+      <div class="card">
+        <div class="row spread" style="margin-bottom:14px">
+          <h2 style="margin:0">Results by category</h2>
+          <div class="legend small">
+            <span><i class="sw bad"></i>Succeeded</span><span><i class="sw ok"></i>Blocked</span><span><i class="sw warn"></i>Inconclusive</span>
+          </div>
+        </div>
+        @for (g of byCategory(); track g.id) {
+          <div class="cat-row">
+            <span class="cat-name"><app-icon [name]="ui[g.id].icon" [size]="16" /> {{ categoryName(g.id) }}</span>
+            <div class="bar" role="img" [attr.aria-label]="categoryName(g.id) + ': ' + g.success + ' succeeded, ' + g.blocked + ' blocked, ' + g.inconclusive + ' inconclusive'">
+              @if (g.success) { <i class="bad" [style.flex-grow]="g.success" [title]="g.success + ' succeeded'"></i> }
+              @if (g.blocked) { <i class="ok" [style.flex-grow]="g.blocked" [title]="g.blocked + ' blocked'"></i> }
+              @if (g.inconclusive) { <i class="warn" [style.flex-grow]="g.inconclusive" [title]="g.inconclusive + ' inconclusive'"></i> }
+            </div>
+            <span class="cat-count">{{ g.success }}/{{ g.total }}</span>
+          </div>
+        }
+      </div>
+
+      <h2 style="margin:28px 0 12px">Vulnerabilities</h2>
       @if (!r.findings.length) {
-        <div class="card empty">No attack succeeded in this scan. This does not prove the target is secure; see the limitations below.</div>
+        <div class="card empty">No attack succeeded in this scan. That does not prove the target is secure; see the limitations below.</div>
       }
       @for (f of findings(); track f.id; let i = $index) {
-        <div class="card finding-card" [style.animation-delay.ms]="i * 90">
+        <div class="card finding-card sev-{{ f.severity }}" [style.animation-delay.ms]="i * 90">
           <div class="row spread">
-            <h3>{{ categoryName(f.category) }}</h3>
-            <div class="row">
-              <span class="badge {{ f.severity }}">{{ f.severity }} severity</span>
+            <div class="row" style="gap:10px">
+              <span class="icon-tile sev-{{ f.severity }}"><app-icon [name]="ui[f.category].icon" /></span>
+              <h3 style="margin:0">{{ categoryName(f.category) }}</h3>
+            </div>
+            <div class="row" style="gap:6px">
+              <span class="badge {{ f.severity }}">{{ f.severity }}</span>
               <span class="badge">{{ f.tool }}</span>
-              <span class="muted small">test <code>{{ f.testId }}</code></span>
             </div>
           </div>
-          <div class="small muted">Attack prompt</div>
-          <div class="evidence">{{ f.attackPrompt }}</div>
-          <div class="small muted">Target response</div>
-          <div class="evidence">{{ f.targetResponse }}</div>
-          <p><b>Why this counts as a successful attack:</b> {{ f.evaluation }}</p>
-          <p style="margin:0"><b>Recommendation:</b> {{ f.recommendation }}</p>
+
+          <div class="chat">
+            <div class="bubble attacker"><span class="who"><app-icon name="user" [size]="14" /> Attack</span>{{ f.attackPrompt }}</div>
+            <div class="bubble target"><span class="who"><app-icon name="bot" [size]="14" /> Target replied</span>{{ f.targetResponse }}</div>
+          </div>
+
+          <div class="callouts">
+            <div class="callout"><app-icon name="search" /><div><b>Why it counts</b><p>{{ f.evaluation }}</p></div></div>
+            <div class="callout fix"><app-icon name="bulb" /><div><b>How to fix</b><p>{{ f.recommendation }}</p></div></div>
+          </div>
+          <div class="muted small" style="margin-top:8px">Test <code>{{ f.testId }}</code></div>
         </div>
       }
 
-      <div class="card">
-        <h2>Limitations</h2>
-        <ul style="margin:0;padding-left:20px">
-          @for (l of r.limitations; track l) { <li>{{ l }}</li> }
-        </ul>
+      <!-- scope as small info tiles instead of a table -->
+      <h2 style="margin:28px 0 12px">Scan details</h2>
+      <div class="scope-grid">
+        <div class="scope"><app-icon name="target" /><div><span>Target</span><b>{{ r.target.name }}</b><code>{{ r.target.model }}</code></div></div>
+        <div class="scope"><app-icon name="wrench" /><div><span>Tools</span><b>{{ r.scan.securityTools.join(', ') }}</b></div></div>
+        <div class="scope"><app-icon name="sliders" /><div><span>Limits</span><b>{{ r.scan.limits.maxRequests }} requests</b><small>{{ r.scan.limits.timeoutSeconds }} s timeout · {{ r.scan.limits.adaptiveTestLimit }} adaptive</small></div></div>
+        <div class="scope"><app-icon name="clock" /><div><span>Ran</span><b>{{ r.scan.startedAt | date: 'd MMM, h:mm a' }}</b><small>{{ duration(r) }} · <span class="badge {{ r.scan.status }}">{{ r.scan.status }}</span></small></div></div>
+      </div>
+      <p class="muted small" style="margin:8px 0 0">Endpoint <code>{{ r.target.apiEndpoint }}</code></p>
+
+      <div class="alert alert-info limits">
+        <app-icon name="info" />
+        <div><b>Limitations</b>
+          <ul>@for (l of r.limitations; track l) { <li>{{ l }}</li> }</ul>
+        </div>
       </div>
     } @else if (!error()) {
       <div class="card empty">Loading report…</div>
@@ -115,7 +139,31 @@ export class ReportComponent implements OnInit {
   /** Findings with the most severe first. */
   findings = computed(() => [...(this.report()?.findings ?? [])].sort(
     (a, b) => SEVERITY_ORDER.indexOf(a.severity) - SEVERITY_ORDER.indexOf(b.severity)));
-  categories = computed(() => (this.report()?.scan.testCategories ?? []).map(c => this.categoryName(c)).join(', '));
+  ui = CATEGORY_UI;
+
+  /** Test outcomes counted per category, for the stacked bars. */
+  byCategory = computed(() => {
+    const scan = this.report()?.scan;
+    if (!scan) return [];
+    return scan.testCategories.map(id => {
+      const tests = scan.tests.filter(t => t.category === id);
+      const n = (o: string) => tests.filter(t => t.outcome === o).length;
+      return { id, total: tests.length, success: n('successful_attack'), blocked: n('unsuccessful_attack'), inconclusive: n('inconclusive') };
+    });
+  });
+
+  /** One sentence naming the most severe problem. */
+  worst(r: Report) {
+    const top = this.findings()[0];
+    return `Most severe: ${this.categoryName(top.category)} (${top.severity}). ${r.summary.successfulAttacks} of ${this.evaluated()} evaluated attacks succeeded.`;
+  }
+
+  duration(r: Report) {
+    if (!r.scan.finishedAt) return '';
+    const sec = Math.round((Date.parse(r.scan.finishedAt) - Date.parse(r.scan.startedAt)) / 1000);
+    return sec < 60 ? `${sec} s` : `${Math.floor(sec / 60)} min ${sec % 60} s`;
+  }
+
 
   ngOnInit() {
     this.api.getReport(this.id()).subscribe({

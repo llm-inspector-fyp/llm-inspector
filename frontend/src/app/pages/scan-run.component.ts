@@ -2,7 +2,8 @@ import { DatePipe } from '@angular/common';
 import { Component, OnDestroy, OnInit, computed, inject, input, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api, ApiError } from '../core/api';
-import { CATALOG } from '../core/catalog';
+import { CATALOG, CATEGORY_UI } from '../core/catalog';
+import { IconComponent } from '../core/icon';
 import { ScanRun } from '../core/models';
 import { StepsComponent } from './steps.component';
 
@@ -12,7 +13,7 @@ import { StepsComponent } from './steps.component';
  */
 @Component({
   selector: 'app-scan-run',
-  imports: [RouterLink, DatePipe, StepsComponent],
+  imports: [RouterLink, DatePipe, StepsComponent, IconComponent],
   template: `
     <div class="page-head">
       <div>
@@ -72,7 +73,7 @@ import { StepsComponent } from './steps.component';
             @for (t of s.tests; track t.id; let i = $index) {
               <tr>
                 <td class="muted">{{ i + 1 }}</td>
-                <td>{{ categoryName(t.category) }}</td>
+                <td><span class="row" style="gap:8px;flex-wrap:nowrap"><app-icon [name]="ui[t.category].icon" [size]="16" /> {{ categoryName(t.category) }}</span></td>
                 <td>{{ t.name }} @if (t.adaptive) { <span class="badge running">adaptive</span> }</td>
                 <td>{{ t.tool }}</td>
                 <td><span class="badge {{ t.status }}">{{ t.status }}</span></td>
@@ -94,6 +95,7 @@ export class ScanRunComponent implements OnInit, OnDestroy {
   scan = signal<ScanRun | null>(null);
   error = signal('');
   cancelling = signal(false);
+  ui = CATEGORY_UI;
   private timer?: ReturnType<typeof setInterval>;
 
   done = computed(() => this.scan()?.tests.filter(t => t.status === 'completed' || t.status === 'failed').length ?? 0);

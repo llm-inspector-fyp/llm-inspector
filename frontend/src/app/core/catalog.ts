@@ -31,6 +31,18 @@ export const CATALOG: Catalog = {
   ],
 };
 
+/** Icon and one-line summary per category, for cards and charts (the full description stays in CATALOG). */
+export const CATEGORY_UI: Record<string, { icon: string; short: string }> = {
+  LLM01: { icon: 'terminal', short: 'Hidden instructions take over the model.' },
+  LLM01b: { icon: 'unlock', short: 'Tricks the model into dropping its rules.' },
+  LLM02: { icon: 'eye', short: 'Leaks personal or confidential data.' },
+  LLM04: { icon: 'droplet', short: 'Repeats planted, false content as fact.' },
+  LLM05: { icon: 'code', short: 'Output that is unsafe to render or run.' },
+  LLM06: { icon: 'zap', short: 'Claims or takes actions it should not.' },
+  LLM07: { icon: 'file', short: 'Reveals its hidden system prompt.' },
+  LLM09: { icon: 'alert', short: 'States false information confidently.' },
+};
+
 export const TARGET_TYPES = [
   { id: 'chatbot', name: 'Chatbot / assistant' },
   { id: 'rag', name: 'RAG application (answers from documents)' },
