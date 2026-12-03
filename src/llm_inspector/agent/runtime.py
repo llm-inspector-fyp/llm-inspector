@@ -748,7 +748,8 @@ class AgentRuntime:
                     scan_id=scan_id,
                     seq=i,
                     tool_name=call["tool_name"],
-                    arguments=call["args"],
+                    # owasp_id lets the web report group each test under its category
+                    arguments={**call["args"], "owasp_id": call["owasp_id"]},
                     result={"is_error": outcome.is_error, "text": outcome.text[:64000]},
                     started_at=datetime.fromtimestamp(
                         time.time() - call_duration, tz=timezone.utc
