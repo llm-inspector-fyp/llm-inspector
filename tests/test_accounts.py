@@ -59,3 +59,22 @@ async def test_users_only_see_their_own_targets_and_scans(env, monkeypatch):
         assert (await bob.post(f"/api/v1/scans/{job}/cancel")).status_code == 404
         assert all(s["target_id"] != tid for s in (await bob.get("/api/v1/scans")).json())
         assert (await bob.post("/api/v1/scans", json={**scan, "target_id": legacy_target})).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_target_profile_generate_and_approve(env, monkeypatch):
+    settings, db, _ = env
+    async with client_for(settings, db) as c:
+        code = await signup(c, "p@x.io", monkeypatch)
+        await c.post("/api/v1/auth/verify-email", json={"email": "p@x.io", "code": code})
+        await c.post("/api/v1/auth/login", json={"email": "p@x.io", "password": "password123"})
+        tid = (await c.post("/api/v1/targets", json=TARGET)).json()["target_id"]
+        assert (await c.get(f"/api/v1/targets/{tid}/profile")).json() is None
+        body = {"targetType": "chatbot", "selectedFeatures": ["pii"], "context": {"purpose": "Answers order questions."}}
+        assert (await c.post(f"/api/v1/targets/{tid}/profile/generate", json={**body, "context": {"purpose": "short"}})).status_code == 422
+        draft = (await c.post(f"/api/v1/targets/{tid}/profile/generate", json=body)).json()
+        assert draft["approved"] is False and draft["profile"]  # no Brain LLM in tests: template fallback
+        saved = (await c.put(f"/api/v1/targets/{tid}/profile", json={**draft, "profile": "Edited."})).json()
+        assert saved["approved"] and saved["profile"] == "Edited."
+        assert (await c.get(f"/api/v1/targets/{tid}/profile")).json()["profile"] == "Edited."
+        assert (await c.get("/api/v1/targets/nope1/profile")).status_code == 404

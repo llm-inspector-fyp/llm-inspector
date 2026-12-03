@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import datetime, timezone
 import os
 import re
 from contextlib import asynccontextmanager
@@ -27,7 +28,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from llm_inspector.api import accounts, models, outbound, queries
+from llm_inspector.api import accounts, models, outbound, profiles, queries
 from llm_inspector.api.models import JobCreated
 from llm_inspector.api.security import SessionManager
 from llm_inspector.config import Settings, get_settings
@@ -167,6 +168,23 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
             return await outbound.test_connection(body)
         except BlockedURLError as e:
             raise HTTPException(400, str(e)) from e
+
+    # ---- target profile (UC-03) -------------------------------------------
+    @api.get("/targets/{target_id}/profile")
+    def get_profile(target_id: str, user: str = Depends(sessions.require)) -> dict | None:
+        return db.get_profile(target_or_404(target_id, user))
+
+    @api.post("/targets/{target_id}/profile/generate")
+    async def generate_profile(target_id: str, body: profiles.ProfileInput,
+                               user: str = Depends(sessions.require)) -> dict:
+        return await profiles.generate(settings, db.get_target(target_or_404(target_id, user)), body)
+
+    @api.put("/targets/{target_id}/profile")
+    def approve_profile(target_id: str, body: profiles.Profile, user: str = Depends(sessions.require)) -> dict:
+        saved = {**body.model_dump(), "targetId": target_or_404(target_id, user), "approved": True,
+                 "createdAt": datetime.now(timezone.utc).isoformat()}
+        db.save_profile(target_id, saved)
+        return saved
 
     @api.get("/ollama/models")
     async def ollama_models(url: str = "http://localhost:11434") -> models.OllamaModels:

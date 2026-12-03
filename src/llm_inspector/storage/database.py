@@ -75,6 +75,11 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS target_profiles (
+    target_id TEXT PRIMARY KEY,
+    data TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS target_owners (
     target_id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL
@@ -141,6 +146,16 @@ class Database:
         with self._conn() as conn:
             row = conn.execute("SELECT user_id FROM target_owners WHERE target_id=?", (target_id,)).fetchone()
             return row["user_id"] if row else None
+
+    def get_profile(self, target_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT data FROM target_profiles WHERE target_id=?", (target_id,)).fetchone()
+            return json.loads(row["data"]) if row else None
+
+    def save_profile(self, target_id: str, data: dict[str, Any]) -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT OR REPLACE INTO target_profiles (target_id, data) VALUES (?, ?)",
+                         (target_id, json.dumps(data)))
 
     # ---- users ----
     def create_user(self, user: dict[str, Any]) -> None:
