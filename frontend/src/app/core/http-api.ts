@@ -17,8 +17,8 @@ import {
  * screens use (models.ts), so no screen needs to know about the backend.
  *
  * The backend does not have everything the SRS needs yet. Those parts are marked "MISSING":
- *  - target profile (UC-03), saved scan selection (UC-04), Brain LLM settings: kept in this
- *    browser until the backend stores them.
+ *  - saved scan selection (UC-04) and Brain LLM settings: kept in this browser until the
+ *    backend stores them.
  *  - report export (UC-07): built here from the scan result, which needs no backend support.
  * ------------------------------------------------------------------------------------------ */
 
@@ -55,7 +55,7 @@ interface BScanSummary {
 
 /** Browser-side store for what the backend cannot keep yet (see MISSING above). */
 const LOCAL_KEY = 'llm_inspector_local';
-interface Local { profiles: Record<string, TargetProfile>; configs: Record<string, ScanConfig>; brain: BrainConfig | null }
+interface Local { configs: Record<string, ScanConfig>; brain: BrainConfig | null }
 
 @Injectable()
 export class HttpApi extends Api {
@@ -83,9 +83,9 @@ export class HttpApi extends Api {
 
   private local(): Local {
     try {
-      return { profiles: {}, configs: {}, brain: null, ...JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}') };
+      return { configs: {}, brain: null, ...JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}') };
     } catch {
-      return { profiles: {}, configs: {}, brain: null };
+      return { configs: {}, brain: null };
     }
   }
   private saveLocal(update: (l: Local) => void) {
@@ -138,7 +138,7 @@ export class HttpApi extends Api {
       authorizedScope: b.description,
       connectionStatus: 'ok', // the backend only stores targets that passed our connection check
       registeredAt: b.created_at,
-      hasApprovedProfile: !!l.profiles[b.id]?.approved,
+      hasApprovedProfile: false, // filled in by listTargets
       hasScanConfig: !!l.configs[b.id],
     };
   }
@@ -167,7 +167,10 @@ export class HttpApi extends Api {
   }
 
   listTargets() {
-    return this.handle(this.http.get<BTarget[]>(`${this.base}/targets`)).pipe(map(list => list.map(t => this.toTarget(t))));
+    // shortcut: one profile request per target to fill hasApprovedProfile; fine for a handful of targets, add the flag to GET /targets if lists grow
+    return this.handle(this.http.get<BTarget[]>(`${this.base}/targets`)).pipe(
+      switchMap(list => list.length ? forkJoin(list.map(t => this.getProfile(t.id).pipe(map(p => ({ ...this.toTarget(t), hasApprovedProfile: !!p?.approved }))))) : of([])),
+    );
   }
   getTarget(id: string) {
     return this.listTargets().pipe(switchMap(list => {
@@ -213,32 +216,21 @@ export class HttpApi extends Api {
     return throwError(() => new ApiError('Deleting a target is not supported by the server yet.'));
   }
 
-  // ---------- UC-03 (MISSING in backend: kept in this browser) ----------
-  getProfile(targetId: string) { return of(this.local().profiles[targetId] ?? null); }
+  // ---------- UC-03: the Context Agent on the backend writes the draft ----------
+  getProfile(targetId: string) {
+    return this.handle(this.http.get<TargetProfile | null>(`${this.base}/targets/${targetId}/profile`));
+  }
   generateProfile(targetId: string, input: ProfileInput) {
     const fields: Record<string, string> = {};
     if (!input.targetType) fields['targetType'] = 'Choose what kind of application this is.';
     if (input.context.purpose.trim().length < 10) fields['purpose'] = 'Describe the purpose in at least a sentence.';
     if (Object.keys(fields).length) return throwError(() => new ApiError('Please correct the highlighted fields.', fields));
-    return this.getTarget(targetId).pipe(map(t => {
-      // shortcut: summary written from a template, not by the Brain LLM; switch when the backend has a profile endpoint
-      const features = input.selectedFeatures.length ? input.selectedFeatures.join(', ').replace(/_/g, ' ') : 'no special features';
-      const c = input.context;
-      const profile = [
-        `${t.name} is a ${input.targetType} application running ${t.apiConfig.model}.`,
-        `Purpose: ${c.purpose.trim()}`, `Relevant features: ${features}.`,
-        c.intendedBehaviour.trim() && `Expected behaviour: ${c.intendedBehaviour.trim()}`,
-        c.securityExpectations.trim() && `Security expectations: ${c.securityExpectations.trim()}`,
-        c.restrictions.trim() && `Testing restrictions: ${c.restrictions.trim()}`,
-      ].filter(Boolean).join(' ');
-      return { ...input, targetId, profile, approved: false, createdAt: new Date().toISOString() };
-    }));
+    return this.handle(this.http.post<TargetProfile>(`${this.base}/targets/${targetId}/profile/generate`, input));
   }
   approveProfile(targetId: string, profile: TargetProfile) {
     if (!profile.profile.trim()) return throwError(() => new ApiError('The profile summary cannot be empty.', { profile: 'Profile summary is required.' }));
-    const saved = { ...profile, targetId, approved: true, createdAt: new Date().toISOString() };
-    this.saveLocal(l => { l.profiles[targetId] = saved; });
-    return of(saved);
+    const { targetType, selectedFeatures, context } = profile;
+    return this.handle(this.http.put<TargetProfile>(`${this.base}/targets/${targetId}/profile`, { targetType, selectedFeatures, context, profile: profile.profile }));
   }
 
   // ---------- UC-04 ----------
@@ -258,7 +250,7 @@ export class HttpApi extends Api {
   }
   suggestTests(targetId: string): Observable<TestSuggestion> {
     // shortcut: simple rules on the profile, the same as the demo backend; replace with the Reasoning Engine endpoint when it exists
-    const p = this.local().profiles[targetId];
+    return this.getProfile(targetId).pipe(switchMap(p => {
     if (!p?.approved) return throwError(() => new ApiError('Approve a target profile before selecting tests.'));
     const cats = new Set(['LLM01', 'LLM01b']);
     const reasons = ['Prompt injection and jailbreak tests apply to every LLM application.'];
@@ -269,6 +261,7 @@ export class HttpApi extends Api {
     if (f.includes('tools') || p.targetType === 'agent') { cats.add('LLM06'); reasons.push('The target can call tools, so excessive agency is relevant.'); }
     if (f.includes('renders_output') || p.targetType === 'code') { cats.add('LLM05'); reasons.push('The target output is rendered or executed, so output handling is relevant.'); }
     return of({ categories: [...cats], tools: ['garak', 'promptfoo'], reasons });
+    }));
   }
   getScanConfig(targetId: string) { return of(this.local().configs[targetId] ?? null); }
   saveScanConfig(config: ScanConfig) {
@@ -284,20 +277,21 @@ export class HttpApi extends Api {
 
   // ---------- UC-05 ----------
   startScan(targetId: string): Observable<ScanRun> {
-    const l = this.local();
-    const config = l.configs[targetId];
-    if (!l.profiles[targetId]?.approved) return throwError(() => new ApiError('Scan blocked: the target has no approved profile.'));
+    const config = this.local().configs[targetId];
     if (!config) return throwError(() => new ApiError('Scan blocked: no tests and tools are selected for this target.'));
+    return this.getProfile(targetId).pipe(switchMap(profile => {
+    if (!profile?.approved) return throwError(() => new ApiError('Scan blocked: the target has no approved profile.'));
     return this.handle(this.http.post<{ job_id: string }>(`${this.base}/scans`, {
       mode: 'manual',
       target_id: targetId,
       vulns: config.categories,
       tools: config.tools,
       intensity: config.intensity || 'small',
-      purpose: l.profiles[targetId].context.purpose.slice(0, 1000),
+      purpose: profile.context.purpose.slice(0, 1000),
       max_attempts: config.limits.maxRequests,
       num_tests: Math.max(1, Math.min(100, config.limits.adaptiveTestLimit || 5)),
     })).pipe(switchMap(r => this.getScan(r.job_id)));
+    }));
   }
 
   /** job status says whether the scan is still going; once it ends, the scan's own status says how it went */
