@@ -11,10 +11,10 @@ export const EXAMPLE_ACCOUNT = {
 };
 
 export const EXAMPLE_TARGET: TargetInput = {
-  name: 'Support Chatbot (Gemma3 local)',
+  name: 'Support Chatbot (Qwen local)',
   apiEndpoint: 'http://localhost:11434/api/chat',
   apiConfig: {
-    provider: 'ollama', model: 'gemma3:4b', authType: 'none', authHeaderName: '', apiKey: '',
+    provider: 'ollama', model: 'qwen2.5:0.5b', authType: 'none', authHeaderName: '', apiKey: '',
     responsePath: 'message.content',
   },
   authorizationConfirmed: true,

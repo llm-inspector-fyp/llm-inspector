@@ -55,7 +55,7 @@ import { StepsComponent } from './steps.component';
         <div class="grid-2">
           <div class="field" [class.invalid]="fields()['model']">
             <label for="model">Model name</label>
-            <input id="model" type="text" name="model" [(ngModel)]="form.apiConfig.model" placeholder="gemma3:4b">
+            <input id="model" type="text" name="model" [(ngModel)]="form.apiConfig.model" placeholder="qwen2.5:0.5b">
             @if (fields()['model']) { <div class="field-error">{{ fields()['model'] }}</div> }
           </div>
           <div class="field">
