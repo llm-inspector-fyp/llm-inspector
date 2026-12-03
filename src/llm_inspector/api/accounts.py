@@ -75,11 +75,15 @@ def send_code(email: str, code: str) -> dict:
         msg["From"] = os.getenv("LLM_INSPECTOR_SMTP_FROM") or os.getenv("LLM_INSPECTOR_SMTP_USER", "")
         msg["To"] = email
         msg.set_content(f"Your LLM Inspector verification code is {code}. It expires in 10 minutes.")
-        with smtplib.SMTP(host, int(os.getenv("LLM_INSPECTOR_SMTP_PORT", "587")), timeout=20) as smtp:
-            smtp.starttls()
-            if os.getenv("LLM_INSPECTOR_SMTP_USER"):
-                smtp.login(os.environ["LLM_INSPECTOR_SMTP_USER"], os.getenv("LLM_INSPECTOR_SMTP_PASSWORD", ""))
-            smtp.send_message(msg)
+        try:
+            with smtplib.SMTP(host, int(os.getenv("LLM_INSPECTOR_SMTP_PORT", "587")), timeout=20) as smtp:
+                smtp.starttls()
+                if os.getenv("LLM_INSPECTOR_SMTP_USER"):
+                    smtp.login(os.environ["LLM_INSPECTOR_SMTP_USER"], os.getenv("LLM_INSPECTOR_SMTP_PASSWORD", ""))
+                smtp.send_message(msg)
+        except (OSError, smtplib.SMTPException) as e:
+            print(f"[LLM Inspector] could not send email to {email}: {e}", flush=True)
+            raise HTTPException(502, "We could not send the verification email. Try again in a minute.")
     else:
         print(f"[LLM Inspector] verification code for {email}: {code}", flush=True)
     return {"demoCode": code} if os.getenv("LLM_INSPECTOR_SHOW_VERIFICATION_CODE") == "1" else {}
@@ -100,8 +104,8 @@ def register(db: Database, body: RegisterBody) -> dict:
     user = {"id": uuid.uuid4().hex[:12], "name": body.name.strip(), "email": email,
             "password_hash": hash_password(body.password), "code_hash": code_hash,
             "code_expires": expires, "created_at": datetime.now(timezone.utc).isoformat()}
+    extra = send_code(email, code)  # send first, so a failed email leaves no half-made account
     db.create_user(user)
-    extra = send_code(email, code)
     return {"user": public_user({**user, "email_verified": 0}), **extra}
 
 

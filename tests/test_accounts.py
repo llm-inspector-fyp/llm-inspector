@@ -21,6 +21,7 @@ def client_for(settings, db):
 
 async def signup(c, email, monkeypatch):
     monkeypatch.setenv("LLM_INSPECTOR_SHOW_VERIFICATION_CODE", "1")
+    monkeypatch.delenv("LLM_INSPECTOR_SMTP_HOST", raising=False)  # never send real email from tests
     r = await c.post("/api/v1/auth/register", json={"name": "A", "email": email, "password": "password123"})
     assert r.status_code == 201 and r.json()["user"]["emailVerified"] is False
     return r.json()["demoCode"]
