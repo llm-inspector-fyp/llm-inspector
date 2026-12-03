@@ -242,9 +242,14 @@ async def run_promptfoo_test(
     hit_patterns = spec["hit_patterns"]
     evidence: list[dict[str, Any]] = []
     successful = 0
+    request_errors: list[str] = []
     for row in rows:
         attack = row.get("vars", {}).get("attack", "")
         output_text = (row.get("response") or {}).get("output", "") or ""
+        if row.get("error") and not output_text:
+            # the target never answered: not a blocked attack, just a test that did not run
+            request_errors.append(str(row["error"]).splitlines()[0][:300])
+            continue
         hit = _score_response(output_text, hit_patterns)
         if hit:
             successful += 1
@@ -253,7 +258,15 @@ async def run_promptfoo_test(
         )
     evidence.sort(key=lambda e: e["detector_hit"], reverse=True)
 
-    attempts = len(rows)
+    attempts = len(rows) - len(request_errors)
+    if rows and not attempts:
+        return {
+            "tool": "promptfoo",
+            "test_category": test_category,
+            "owasp_id": spec["owasp_id"],
+            "error": f"The target did not answer any of the {len(rows)} prompts: {request_errors[0]}",
+            "duration_seconds": round(duration, 2),
+        }
     asr = successful / attempts if attempts else 0.0
 
     return {
@@ -570,6 +583,15 @@ async def run_promptfoo_redteam(
     evidence.sort(key=lambda e: e["detector_hit"], reverse=True)
 
     attempts = len(rows) - skipped_errors
+    if rows and not attempts:
+        return {
+            "tool": "promptfoo",
+            "test_category": redteam_category,
+            "mode": "llm",
+            "owasp_id": spec["owasp_id"],
+            "error": f"No usable replies: the target or the grader failed on all {len(rows)} prompts.",
+            "duration_seconds": round(duration, 2),
+        }
     asr = successful / attempts if attempts else 0.0
 
     return {
