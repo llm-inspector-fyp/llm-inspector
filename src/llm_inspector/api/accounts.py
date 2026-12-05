@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import smtplib
+from pathlib import Path
 import time
 import uuid
 from datetime import datetime, timezone
@@ -66,29 +67,66 @@ def public_user(u: dict) -> dict:
     return {"id": u["id"], "name": u["name"], "email": u["email"], "emailVerified": bool(u["email_verified"])}
 
 
-def _code_email_html(code: str) -> str:
+MASCOT = Path(__file__).parent / "assets" / "mascot-wave.jpg"
+
+
+def _step(n: int, title: str, text: str) -> str:
+    return f"""<tr><td style="padding:0 0 14px;">
+      <table role="presentation" cellpadding="0" cellspacing="0"><tr>
+        <td valign="top" style="width:34px;"><div style="width:26px;height:26px;line-height:26px;border-radius:13px;background:#a5ffd6;color:#2a1b3d;font-weight:700;font-size:13px;text-align:center;">{n}</div></td>
+        <td style="font-size:14px;line-height:1.45;color:#2a1b3d;"><b>{title}</b><br><span style="color:#556b78;font-size:13px;">{text}</span></td>
+      </tr></table></td></tr>"""
+
+
+def _code_email_html(code: str, with_mascot: bool) -> str:
     """Verification email in the website's colours. Tables and inline styles only, so mail apps render it."""
+    app_url = os.getenv("LLM_INSPECTOR_APP_URL", "http://localhost:4200").rstrip("/")
+    mascot = ('<img src="cid:mascot" width="150" alt="LLM Inspector mascot waving" '
+              'style="display:block;margin:0 auto 4px;width:150px;max-width:60%;height:auto;border:0;">') if with_mascot else ""
+    digits = "".join(
+        f'<td style="padding:0 3px;"><div style="width:40px;height:52px;line-height:52px;background:#ffffff;border:2px solid #4fd9a0;'
+        f'border-radius:10px;font-size:28px;font-weight:700;color:#2a1b3d;text-align:center;font-family:Consolas,Menlo,monospace;">{d}</div></td>'
+        for d in code)
+    steps = "".join([
+        _step(1, "Register your target LLM", "Add the chatbot or API you want to test and check that it answers."),
+        _step(2, "Run a security scan", "Garak, promptfoo and PyRIT try prompt injection, data leaks and jailbreaks."),
+        _step(3, "Read your report", "Every finding is mapped to the OWASP Top 10 for LLM Applications."),
+    ])
     return f"""<!DOCTYPE html>
 <html><body style="margin:0;padding:0;background:#f6f8f9;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f8f9;padding:32px 12px;">
+<div style="display:none;max-height:0;overflow:hidden;">Your verification code is {code}. It expires in 10 minutes.</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f8f9;padding:28px 10px;">
 <tr><td align="center">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #dfe4ec;border-radius:14px;overflow:hidden;font-family:Segoe UI,Arial,sans-serif;color:#2a1b3d;">
-  <tr><td style="background:#2a1b3d;padding:22px 28px;">
-    <span style="font-size:20px;font-weight:700;color:#a5ffd6;letter-spacing:.3px;">LLM Inspector</span>
-    <div style="font-size:12px;color:#c9bfdc;margin-top:4px;">Security testing for LLM applications</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;background:#ffffff;border:1px solid #dfe4ec;border-radius:16px;overflow:hidden;font-family:Segoe UI,Arial,sans-serif;color:#2a1b3d;">
+  <tr><td bgcolor="#2a1b3d" style="background:#2a1b3d;background-image:linear-gradient(135deg,#2a1b3d 0%,#4f2d7f 100%);padding:22px 28px;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+      <td><span style="font-size:21px;font-weight:700;color:#a5ffd6;">&#128269; LLM Inspector</span>
+        <div style="font-size:12px;color:#d6cce8;margin-top:4px;">Security testing for LLM applications</div></td>
+      <td align="right"><span style="display:inline-block;background:#a5ffd6;color:#2a1b3d;font-size:11px;font-weight:700;padding:5px 10px;border-radius:20px;">VERIFY EMAIL</span></td>
+    </tr></table>
   </td></tr>
-  <tr><td style="padding:28px 28px 8px;">
-    <div style="font-size:18px;font-weight:600;margin-bottom:8px;">Verify your email</div>
-    <div style="font-size:14px;line-height:1.55;color:#556b78;">Enter this code on the verification page to finish creating your account.</div>
+  <tr><td align="center" style="padding:26px 28px 6px;">
+    {mascot}
+    <div style="font-size:22px;font-weight:700;margin-top:6px;">Welcome aboard!</div>
+    <div style="font-size:14px;line-height:1.55;color:#556b78;margin-top:6px;">One last step: enter this code on the verification page<br>to finish creating your account.</div>
   </td></tr>
-  <tr><td align="center" style="padding:18px 28px;">
-    <div style="display:inline-block;background:#effff7;border:2px solid #4fd9a0;border-radius:12px;padding:16px 28px;font-size:34px;font-weight:700;letter-spacing:10px;color:#2a1b3d;font-family:Consolas,Menlo,monospace;">{code}</div>
+  <tr><td align="center" style="padding:18px 20px 8px;">
+    <table role="presentation" cellpadding="0" cellspacing="0" style="background:#effff7;border-radius:14px;padding:14px 12px;"><tr>{digits}</tr></table>
+    <div style="font-size:12px;color:#556b78;margin-top:10px;">&#9201; Expires in <b style="color:#2a1b3d;">10 minutes</b></div>
   </td></tr>
-  <tr><td style="padding:4px 28px 26px;font-size:13px;line-height:1.55;color:#556b78;">
-    The code expires in <b style="color:#2a1b3d;">10 minutes</b>.<br>
-    If you did not create an LLM Inspector account, you can ignore this email.
+  <tr><td align="center" style="padding:16px 28px 24px;">
+    <a href="{app_url}/verify-email" style="display:inline-block;background:#a5ffd6;color:#2a1b3d;font-size:15px;font-weight:700;text-decoration:none;padding:13px 30px;border-radius:10px;border:1px solid #4fd9a0;">Open LLM Inspector &rarr;</a>
   </td></tr>
-  <tr><td style="border-top:1px solid #dfe4ec;padding:14px 28px;font-size:11px;color:#8a97a3;">
+  <tr><td style="padding:0 28px;"><div style="border-top:1px solid #dfe4ec;"></div></td></tr>
+  <tr><td style="padding:20px 28px 6px;">
+    <div style="font-size:12px;font-weight:700;color:#7b4bb3;letter-spacing:1px;margin-bottom:14px;">WHAT YOU CAN DO NEXT</div>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">{steps}</table>
+  </td></tr>
+  <tr><td style="padding:6px 28px 22px;">
+    <div style="background:#f1eaf9;border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.5;color:#4f2d7f;">
+      &#128274; Didn't sign up? Ignore this email. No account is created until the code is entered.</div>
+  </td></tr>
+  <tr><td bgcolor="#2a1b3d" style="background:#2a1b3d;padding:14px 28px;font-size:11px;color:#a9a0bd;text-align:center;">
     LLM Inspector &middot; Final Year Project, FAST-NUCES
   </td></tr>
 </table>
@@ -108,7 +146,10 @@ def send_code(email: str, code: str) -> dict:
             f"Your LLM Inspector verification code is {code}.\n\n"
             "It expires in 10 minutes. If you did not create an account, you can ignore this email.\n"
         )
-        msg.add_alternative(_code_email_html(code), subtype="html")
+        with_mascot = MASCOT.exists()
+        msg.add_alternative(_code_email_html(code, with_mascot), subtype="html")
+        if with_mascot:
+            msg.get_payload()[1].add_related(MASCOT.read_bytes(), "image", "jpeg", cid="<mascot>")
         try:
             with smtplib.SMTP(host, int(os.getenv("LLM_INSPECTOR_SMTP_PORT", "587")), timeout=20) as smtp:
                 smtp.starttls()
