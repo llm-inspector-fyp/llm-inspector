@@ -1,7 +1,7 @@
 # Backend: what the Angular frontend still needs
 
-The frontend now talks to the FastAPI backend in
-[Syed-Nalain/LLM_Inspector](https://github.com/Syed-Nalain/LLM_Inspector) (`/api/v1`).
+The frontend talks to the FastAPI backend in `backend/` (`/api/v1`), written by Nalain-e-Muhammad
+(original repository: [Syed-Nalain/LLM_Inspector](https://github.com/Syed-Nalain/LLM_Inspector)).
 Everything the backend already has is used as it is: login, catalog, targets, connection test,
 scans, cancel, scan detail and history. The translation lives in
 `frontend/src/app/core/http-api.ts`.
@@ -12,9 +12,9 @@ in the browser so the flow still works end to end.
 | # | Needed for | What to add | Until then |
 |---|---|---|---|
 | 1 | Report per category | In `AgentRuntime.run_manual_scan`, store the probe's category with each tool call: log `arguments={**call["args"], "owasp_id": call["owasp_id"]}` in `db.log_tool_call`. One line. | Tests show under "Other" |
-| 2 | UC-01 Register User (committed) | ✅ Done in the fork, branch `fyp1-committed-use-cases` | — |
-| 3 | FR-03 | ✅ Done in the fork: users only see their own targets and scans | — |
-| 4 | UC-03 Configure Target (committed) | ✅ Done in the fork: Brain LLM drafts the profile (template if no Brain LLM), approved profile stored per target | — |
+| 2 | UC-01 Register User (committed) | ✅ Done | — |
+| 3 | FR-03 | ✅ Done: users only see their own targets and scans | — |
+| 4 | UC-03 Configure Target (committed) | ✅ Done: Brain LLM drafts the profile (template if no Brain LLM), approved profile stored per target | — |
 | 5 | Security | `GET /targets` returns `rest_config.headers` in full, including API keys. Mask secret header values (e.g. `"••••••••"`) in every response. | — |
 | 6 | Brain LLM per user (FR-28) | `GET/PUT /settings/brain-llm {provider, endpoint, model, apiKey}`; validate with one test call. | Server's `.env` Brain LLM is used |
 | 7 | UC-04 | `GET /targets/{id}/suggested-tests` → `{categories, tools, reasons}` from the Reasoning Engine. `GET/PUT /targets/{id}/scan-config` to keep a saved selection. | Simple rules; selection kept in the browser |

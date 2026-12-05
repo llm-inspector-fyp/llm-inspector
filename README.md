@@ -2,12 +2,16 @@
 
 Final Year Project — an LLM vulnerability scanning platform (Angular frontend, FastAPI backend).
 
-## What is in this folder
+Team: Nalain-e-Muhammad (23F-0031), Ayesha Najeeb (23F-0052), Amama Mukhtar (23F-0049).
+Supervisor: Dr. Adeel Ashraf Cheema. Co-supervisor: Dr. Muhammad Usama. FAST-NUCES CFD.
+
+## What is in this repository
 
 | Path | What it is |
 |---|---|
 | `frontend/` | Angular web app: all seven use case screens (UC-01 to UC-07) plus Brain LLM settings |
-| `BACKEND_TODO.md` | What the frontend still needs from the backend, and how to run both together |
+| `backend/` | FastAPI backend: accounts, targets, scans, and the scan tools (Garak, promptfoo, PyRIT, Giskard) |
+| `BACKEND_TODO.md` | What the frontend still needs from the backend |
 
 ## How to run the whole app (Windows, step by step)
 
@@ -30,17 +34,17 @@ The app has three parts. All three must be running:
    ```powershell
    ollama pull qwen2.5:0.5b
    ```
-3. Get the backend and install it:
+3. Get the code (backend and frontend are both in this one repository), then install the backend:
    ```powershell
    cd $HOME
-   git clone -b fyp1-committed-use-cases https://github.com/Amama-Mukhtar/LLM_Inspector.git llm-inspector-backend
-   cd llm-inspector-backend
+   git clone https://github.com/llm-inspector-fyp/llm-inspector.git
+   cd llm-inspector\backend
    py -3.12 -m venv .venv
    .venv\Scripts\python -m pip install -e .
    .venv\Scripts\python -m pip install garak
    npm install -g promptfoo
    ```
-4. Make the settings file: copy `.env.example` to `.env` in the same folder
+4. Make the settings file: copy `.env.example` to `.env` in the same `backend` folder
    (`copy .env.example .env`), open it in Notepad and set these lines.
    **Ask Amama for the email key privately. Never put `.env` on GitHub or in a group chat.**
    ```
@@ -55,11 +59,9 @@ The app has three parts. All three must be running:
    LLM_INSPECTOR_BASE_URL=http://localhost:11434
    LLM_INSPECTOR_MODEL=qwen2.5:0.5b
    ```
-5. Get the frontend and install it:
+5. Install the frontend:
    ```powershell
-   cd $HOME
-   git clone https://github.com/Amama-Mukhtar/llm-inspector-frontend.git llm-inspector
-   cd llm-inspector\frontend
+   cd $HOME\llm-inspector\frontend
    npm install
    ```
 
@@ -72,7 +74,7 @@ The app has three parts. All three must be running:
    ```
 2. **Backend:** open a PowerShell window and run (leave the window open):
    ```powershell
-   cd $HOME\llm-inspector-backend
+   cd $HOME\llm-inspector\backend
    .venv\Scripts\llm-inspector-api.exe
    ```
    Ready when it says `Uvicorn running on http://127.0.0.1:8000`.
@@ -109,7 +111,7 @@ The app has three parts. All three must be running:
 
 ## Backend
 
-The app talks to the FastAPI backend on port 8000 (see `BACKEND_TODO.md` for how to start it).
+The app talks to the FastAPI backend in `backend/` on port 8000 (section B above shows how to start it).
 
 For the FYP-1 evaluation, `frontend/src/app/core/config.ts` is set so that:
 - the login page has no Data source switch (set `SHOW_DATA_SOURCE_SWITCH = true` to bring back the
