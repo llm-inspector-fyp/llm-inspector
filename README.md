@@ -9,17 +9,103 @@ Final Year Project — an LLM vulnerability scanning platform (Angular frontend,
 | `frontend/` | Angular web app: all seven use case screens (UC-01 to UC-07) plus Brain LLM settings |
 | `BACKEND_TODO.md` | What the frontend still needs from the backend, and how to run both together |
 
-## Run the frontend
+## How to run the whole app (Windows, step by step)
 
-Needs Node.js 20 or newer.
+The app has three parts. All three must be running:
 
-```bash
-cd frontend
-npm install
-npm start
-```
+| Part | What it does | Where it runs |
+|---|---|---|
+| Ollama | The test chatbot that gets scanned (`qwen2.5:0.5b`) and the Brain LLM | Port 11434 |
+| Backend (FastAPI) | Accounts, targets, scans, Garak and promptfoo | Port 8000 |
+| Frontend (Angular) | The website | Port 4200 |
 
-Then open http://localhost:4200.
+### A. First time on a new laptop (once, about 1 to 2 hours)
+
+1. Install these (use the default options):
+   - Python 3.12: https://www.python.org/downloads/ (tick **Add python.exe to PATH**)
+   - Node.js 20 or newer (LTS): https://nodejs.org
+   - Git: https://git-scm.com/download/win
+   - Ollama: https://ollama.com/download
+2. Open **PowerShell** and download the test model (about 400 MB):
+   ```powershell
+   ollama pull qwen2.5:0.5b
+   ```
+3. Get the backend and install it:
+   ```powershell
+   cd $HOME
+   git clone -b fyp1-committed-use-cases https://github.com/Amama-Mukhtar/LLM_Inspector.git llm-inspector-backend
+   cd llm-inspector-backend
+   py -3.12 -m venv .venv
+   .venv\Scripts\python -m pip install -e .
+   .venv\Scripts\python -m pip install garak
+   npm install -g promptfoo
+   ```
+4. Make the settings file: copy `.env.example` to `.env` in the same folder
+   (`copy .env.example .env`), open it in Notepad and set these lines.
+   **Ask Amama for the email key privately. Never put `.env` on GitHub or in a group chat.**
+   ```
+   LLM_INSPECTOR_WEB_PASSWORD=choose-an-admin-password
+   LLM_INSPECTOR_SMTP_HOST=smtp-relay.brevo.com
+   LLM_INSPECTOR_SMTP_PORT=2525
+   LLM_INSPECTOR_SMTP_USER=(from Amama)
+   LLM_INSPECTOR_SMTP_PASSWORD=(from Amama)
+   LLM_INSPECTOR_SMTP_FROM=(from Amama)
+   LLM_INSPECTOR_PROVIDER=ollama
+   OLLAMA_BASE_URL=http://localhost:11434
+   LLM_INSPECTOR_BASE_URL=http://localhost:11434
+   LLM_INSPECTOR_MODEL=qwen2.5:0.5b
+   ```
+5. Get the frontend and install it:
+   ```powershell
+   cd $HOME
+   git clone https://github.com/Amama-Mukhtar/llm-inspector-frontend.git llm-inspector
+   cd llm-inspectorrontend
+   npm install
+   ```
+
+### B. Every time you want to use it
+
+1. **Ollama:** open Ollama from the Start menu. A llama icon appears in the taskbar tray.
+   Check that the model is there:
+   ```powershell
+   ollama list
+   ```
+2. **Backend:** open a PowerShell window and run (leave the window open):
+   ```powershell
+   cd $HOME\llm-inspector-backend
+   .venv\Scripts\llm-inspector-api.exe
+   ```
+   Ready when it says `Uvicorn running on http://127.0.0.1:8000`.
+3. **Frontend:** open a **second** PowerShell window and run (leave it open too):
+   ```powershell
+   cd $HOME\llm-inspectorrontend
+   npm start
+   ```
+   Ready when it says `Local: http://localhost:4200/`.
+4. Open **http://localhost:4200** in the browser.
+   - Log in as admin: email `admin`, password = `LLM_INSPECTOR_WEB_PASSWORD` from `.env`, or
+   - Register a new account: the 6-digit code arrives by email (check Spam the first time).
+5. To stop: press **Ctrl + C** in both PowerShell windows.
+
+### C. Demo flow (FYP-1 use cases)
+
+1. UC-01: Register, enter the emailed code, log in.
+2. UC-02: Targets, Register target. Endpoint `http://localhost:11434/api/chat`, provider Ollama,
+   model `qwen2.5:0.5b`, no API key. Test connection, then save.
+3. UC-03: Configure target. Fill in the purpose, generate the profile (the Brain LLM writes it), approve.
+4. UC-04: Select tests and tools. Pick Prompt Injection and System Prompt Leakage, tools Garak and
+   promptfoo, intensity Very Small. Save the selection.
+5. UC-05: Run scan. A Very Small scan takes about 3 to 5 minutes. Then open the report.
+
+### D. If something goes wrong
+
+| Problem | Fix |
+|---|---|
+| Website shows errors or "cannot reach the server" | The backend window is closed. Start it again (step B2). |
+| Test connection fails, or every test in a scan is "failed" | Ollama is not running, or the model is missing. Open Ollama and run `ollama list`. |
+| "We could not send the verification email" | Check the SMTP lines in `.env`. Some networks block port 587; use 2525. |
+| "Port 4200 is already in use" | Another `npm start` is still running. Close that window, or press `y` to use another port. |
+| Login says "Verify your email" | Open the verification page from the email, or register again with the code. |
 
 ## Backend
 
