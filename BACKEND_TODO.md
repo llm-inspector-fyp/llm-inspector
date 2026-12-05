@@ -11,13 +11,14 @@ in the browser so the flow still works end to end.
 
 | # | Needed for | What to add | Until then |
 |---|---|---|---|
-| 1 | Report per category | In `AgentRuntime.run_manual_scan`, store the probe's category with each tool call: log `arguments={**call["args"], "owasp_id": call["owasp_id"]}` in `db.log_tool_call`. One line. | Tests show under "Other" |
+| 1 | Report per category | ✅ Done: each tool call stores its probe's `owasp_id` (`AgentRuntime.run_manual_scan`) | — |
 | 2 | UC-01 Register User (committed) | ✅ Done | — |
 | 3 | FR-03 | ✅ Done: users only see their own targets and scans | — |
 | 4 | UC-03 Configure Target (committed) | ✅ Done: Brain LLM drafts the profile (template if no Brain LLM), approved profile stored per target | — |
 | 5 | Security | `GET /targets` returns `rest_config.headers` in full, including API keys. Mask secret header values (e.g. `"••••••••"`) in every response. | — |
 | 6 | Brain LLM per user (FR-28) | `GET/PUT /settings/brain-llm {provider, endpoint, model, apiKey}`; validate with one test call. | Server's `.env` Brain LLM is used |
 | 7 | UC-04 | `GET /targets/{id}/suggested-tests` → `{categories, tools, reasons}` from the Reasoning Engine. `GET/PUT /targets/{id}/scan-config` to keep a saved selection. | Simple rules; selection kept in the browser |
+| 9 | Frontend config | PyRIT, Giskard and promptfoo redteam already run in the backend, but `frontend/src/app/core/config.ts` still lists them in `plannedTools` (shown as "Planned (FYP-2)"). Remove them there once the team wants them in the UI. | Shown as planned |
 | 8 | Edit / delete target | `PUT /targets/{id}` and `DELETE /targets/{id}`. | Buttons show "not supported yet" |
 
 Errors: keep FastAPI's format (`{"detail": "message"}`, or the validation list). The frontend shows
