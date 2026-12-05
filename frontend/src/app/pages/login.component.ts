@@ -34,11 +34,13 @@ import { ThemeToggleComponent } from '../core/theme';
           <button type="button" class="btn btn-small btn-example btn-block" style="margin-top:10px" (click)="fillExample()">Fill example account</button>
         }
         <p class="small muted" style="margin:14px 0 0">New here? <a routerLink="/register">Create an account</a></p>
+        @if (showSwitch) {
         <div class="mode-switch small">
           <span class="muted">Data source</span>
           <button type="button" class="btn btn-small" [class.btn-primary]="mock" (click)="setMode('demo')">Demo data</button>
           <button type="button" class="btn btn-small" [class.btn-primary]="!mock" (click)="setMode('real')">Real backend</button>
         </div>
+        }
       </div>
     </div>
   `,
@@ -50,6 +52,7 @@ export class LoginComponent {
 
   examples = APP_CONFIG.showExampleButtons;
   mock = APP_CONFIG.useMockApi;
+  showSwitch = APP_CONFIG.showDataSourceSwitch;
 
   /** Switches between the demo backend and the real one; reloads so the app picks the other API. */
   setMode(mode: 'demo' | 'real') {

@@ -21,14 +21,15 @@ npm start
 
 Then open http://localhost:4200.
 
-## Demo data or real backend
+## Backend
 
-The login page has a **Data source** switch:
+The app talks to the FastAPI backend on port 8000 (see `BACKEND_TODO.md` for how to start it).
 
-- **Demo data** (default): a built-in fake backend. Accounts, targets and scans stay in your browser and scan
-  results are sample data, not real attacks.
-- **Real backend**: Nalain's FastAPI backend on port 8000. See `BACKEND_TODO.md` for how to start it and
-  what it does not support yet.
+For the FYP-1 evaluation, `frontend/src/app/core/config.ts` is set so that:
+- the login page has no Data source switch (set `SHOW_DATA_SOURCE_SWITCH = true` to bring back the
+  browser-only **Demo data** mode, which needs no backend),
+- the "Fill example" buttons are hidden (`showExampleButtons`),
+- FYP-2 tools and categories are shown but marked "Planned (FYP-2)" (`plannedTools`, `plannedCategories`).
 
 ## Where things are in the frontend
 

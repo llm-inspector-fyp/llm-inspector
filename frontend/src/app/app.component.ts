@@ -19,7 +19,7 @@ import { ThemeService, ThemeToggleComponent } from './core/theme';
             <a routerLink="/settings" routerLinkActive="active">Settings</a>
           </nav>
           <div class="sidebar-foot">
-            <div class="demo-note">{{ mock ? 'Demo data mode' : 'Connected to real backend' }}</div>
+            @if (mock) { <div class="demo-note">Demo data mode</div> }
             <div><app-theme-toggle /></div>
             <div class="user-name">{{ user.name }}</div>
             <div class="user-email">{{ user.email }}</div>
