@@ -10,7 +10,11 @@ function savedMode() {
 export const APP_CONFIG = {
   useMockApi: savedMode() !== 'real',
   // Show the "Fill example" buttons on the forms (handy for demos and testing).
-  showExampleButtons: true,
+  showExampleButtons: false,
+  // FYP-1 scope: these are shown on the scan setup page but marked "Planned (FYP-2)" and cannot be picked.
+  // Empty both lists to switch them on.
+  plannedTools: ['pyrit', 'giskard', 'promptfoo_redteam'],
+  plannedCategories: ['ADAPTIVE'],
   // '/api' is forwarded to the FastAPI backend on port 8000 by proxy.conf.json (npm start)
   apiBaseUrl: '/api/v1',
 };

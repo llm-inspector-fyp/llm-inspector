@@ -3,6 +3,7 @@ import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { Api, ApiError } from '../core/api';
 import { CATEGORY_UI } from '../core/catalog';
+import { APP_CONFIG } from '../core/config';
 import { IconComponent } from '../core/icon';
 import { Catalog, ScanConfig, Target, TestCategory, TestSuggestion } from '../core/models';
 import { StepsComponent } from './steps.component';
@@ -64,12 +65,13 @@ import { StepsComponent } from './steps.component';
         @if (fields()['categories']) { <div class="field-error" style="margin-bottom:8px">{{ fields()['categories'] }}</div> }
         <div class="grid-2">
           @for (c of cat.categories; track c.id) {
-            <label class="check cat-option" [class.on]="config.categories.includes(c.id)" [title]="c.description">
-              <input type="checkbox" [checked]="config.categories.includes(c.id)" (change)="toggle(config.categories, c.id)">
+            <label class="check cat-option" [class.on]="config.categories.includes(c.id)" [class.off]="plannedCat(c)" [title]="c.description">
+              <input type="checkbox" [disabled]="plannedCat(c)" [checked]="config.categories.includes(c.id)" (change)="toggle(config.categories, c.id)">
               <span class="icon-tile sev-{{ c.severity }}"><app-icon [name]="ui[c.id]?.icon ?? 'info'" [size]="20" /></span>
               <span class="cat-text">
                 <span class="row" style="gap:6px"><b>{{ c.name }}</b>
-                  @if (suggestion()?.categories?.includes(c.id)) { <span class="badge running">suggested</span> }</span>
+                  @if (plannedCat(c)) { <span class="badge">Planned (FYP-2)</span> }
+                  @else if (suggestion()?.categories?.includes(c.id)) { <span class="badge running">suggested</span> }</span>
                 <span class="small muted">{{ ui[c.id]?.short ?? c.description }}</span>
                 <span class="row small" style="gap:6px;margin-top:4px">
                   <span class="badge {{ c.severity }}">{{ c.severity }}</span>
@@ -86,9 +88,10 @@ import { StepsComponent } from './steps.component';
         @if (fields()['tools']) { <div class="field-error" style="margin-bottom:8px">{{ fields()['tools'] }}</div> }
         <div class="grid-3">
           @for (t of cat.tools; track t.id) {
-            <label class="check" [class.on]="config.tools.includes(t.id)" [class.off]="!t.available">
-              <input type="checkbox" [disabled]="!t.available" [checked]="config.tools.includes(t.id)" (change)="toggle(config.tools, t.id)">
-              <span><b>{{ t.name }}</b> @if (!t.available) { <span class="badge bad">unavailable</span> }
+            <label class="check" [class.on]="config.tools.includes(t.id)" [class.off]="!t.available || plannedTool(t.id)">
+              <input type="checkbox" [disabled]="!t.available || plannedTool(t.id)" [checked]="config.tools.includes(t.id)" (change)="toggle(config.tools, t.id)">
+              <span><b>{{ t.name }}</b> @if (plannedTool(t.id)) { <span class="badge">Planned (FYP-2)</span> }
+                @else if (!t.available) { <span class="badge bad">unavailable</span> }
                 <br><span class="small muted">{{ t.description }}</span></span>
             </label>
           }
@@ -176,7 +179,7 @@ export class ScanSetupComponent implements OnInit {
     this.api.getTarget(id).subscribe({ next: t => this.target.set(t), error: fail });
     this.api.getCatalog().subscribe({ next: c => this.catalog.set(c), error: fail });
     this.api.getScanConfig(id).subscribe({
-      next: c => { if (c) { this.config = { ...c, intensity: c.intensity ?? 'small' }; this.savedAt.set(c.savedAt); } },
+      next: c => { if (c) { this.config = this.inScope({ ...c, intensity: c.intensity ?? 'small' }); this.savedAt.set(c.savedAt); } },
       error: fail,
     });
     this.api.suggestTests(id).subscribe({ next: s => this.suggestion.set(s), error: () => {} });
@@ -185,6 +188,19 @@ export class ScanSetupComponent implements OnInit {
   toolNames(c: TestCategory): string {
     const tools = this.catalog()?.tools ?? [];
     return c.tools.map(id => tools.find(t => t.id === id)?.name ?? id).join(', ');
+  }
+
+  plannedTool(id: string) { return APP_CONFIG.plannedTools.includes(id); }
+  /** planned when listed, or when every tool that runs it is planned */
+  plannedCat(c: TestCategory) { return APP_CONFIG.plannedCategories.includes(c.id) || c.tools.every(t => this.plannedTool(t)); }
+
+  /** drop planned categories and tools from a saved or suggested selection */
+  private inScope(c: ScanConfig): ScanConfig {
+    const cats = this.catalog()?.categories ?? [];
+    return { ...c,
+      categories: c.categories.filter(id => !APP_CONFIG.plannedCategories.includes(id)
+        && !(cats.find(x => x.id === id) && this.plannedCat(cats.find(x => x.id === id)!))),
+      tools: c.tools.filter(id => !this.plannedTool(id)) };
   }
 
   toggle(list: string[], value: string) {
@@ -196,8 +212,7 @@ export class ScanSetupComponent implements OnInit {
   applySuggestion() {
     const s = this.suggestion();
     if (!s) return;
-    this.config.categories = [...s.categories];
-    this.config.tools = [...s.tools];
+    this.config = this.inScope({ ...this.config, categories: [...s.categories], tools: [...s.tools] });
     this.savedAt.set(undefined);
   }
 
