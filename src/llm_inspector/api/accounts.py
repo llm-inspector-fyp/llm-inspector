@@ -66,6 +66,36 @@ def public_user(u: dict) -> dict:
     return {"id": u["id"], "name": u["name"], "email": u["email"], "emailVerified": bool(u["email_verified"])}
 
 
+def _code_email_html(code: str) -> str:
+    """Verification email in the website's colours. Tables and inline styles only, so mail apps render it."""
+    return f"""<!DOCTYPE html>
+<html><body style="margin:0;padding:0;background:#f6f8f9;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f8f9;padding:32px 12px;">
+<tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border:1px solid #dfe4ec;border-radius:14px;overflow:hidden;font-family:Segoe UI,Arial,sans-serif;color:#2a1b3d;">
+  <tr><td style="background:#2a1b3d;padding:22px 28px;">
+    <span style="font-size:20px;font-weight:700;color:#a5ffd6;letter-spacing:.3px;">LLM Inspector</span>
+    <div style="font-size:12px;color:#c9bfdc;margin-top:4px;">Security testing for LLM applications</div>
+  </td></tr>
+  <tr><td style="padding:28px 28px 8px;">
+    <div style="font-size:18px;font-weight:600;margin-bottom:8px;">Verify your email</div>
+    <div style="font-size:14px;line-height:1.55;color:#556b78;">Enter this code on the verification page to finish creating your account.</div>
+  </td></tr>
+  <tr><td align="center" style="padding:18px 28px;">
+    <div style="display:inline-block;background:#effff7;border:2px solid #4fd9a0;border-radius:12px;padding:16px 28px;font-size:34px;font-weight:700;letter-spacing:10px;color:#2a1b3d;font-family:Consolas,Menlo,monospace;">{code}</div>
+  </td></tr>
+  <tr><td style="padding:4px 28px 26px;font-size:13px;line-height:1.55;color:#556b78;">
+    The code expires in <b style="color:#2a1b3d;">10 minutes</b>.<br>
+    If you did not create an LLM Inspector account, you can ignore this email.
+  </td></tr>
+  <tr><td style="border-top:1px solid #dfe4ec;padding:14px 28px;font-size:11px;color:#8a97a3;">
+    LLM Inspector &middot; Final Year Project, FAST-NUCES
+  </td></tr>
+</table>
+</td></tr></table>
+</body></html>"""
+
+
 def send_code(email: str, code: str) -> dict:
     """Email the code, or print it when SMTP is not configured. Returns extra response fields."""
     host = os.getenv("LLM_INSPECTOR_SMTP_HOST")
@@ -74,7 +104,11 @@ def send_code(email: str, code: str) -> dict:
         msg["Subject"] = "Your LLM Inspector verification code"
         msg["From"] = os.getenv("LLM_INSPECTOR_SMTP_FROM") or os.getenv("LLM_INSPECTOR_SMTP_USER", "")
         msg["To"] = email
-        msg.set_content(f"Your LLM Inspector verification code is {code}. It expires in 10 minutes.")
+        msg.set_content(
+            f"Your LLM Inspector verification code is {code}.\n\n"
+            "It expires in 10 minutes. If you did not create an account, you can ignore this email.\n"
+        )
+        msg.add_alternative(_code_email_html(code), subtype="html")
         try:
             with smtplib.SMTP(host, int(os.getenv("LLM_INSPECTOR_SMTP_PORT", "587")), timeout=20) as smtp:
                 smtp.starttls()
