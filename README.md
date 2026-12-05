@@ -59,7 +59,7 @@ The app has three parts. All three must be running:
    ```powershell
    cd $HOME
    git clone https://github.com/Amama-Mukhtar/llm-inspector-frontend.git llm-inspector
-   cd llm-inspectorrontend
+   cd llm-inspector\frontend
    npm install
    ```
 
@@ -78,7 +78,7 @@ The app has three parts. All three must be running:
    Ready when it says `Uvicorn running on http://127.0.0.1:8000`.
 3. **Frontend:** open a **second** PowerShell window and run (leave it open too):
    ```powershell
-   cd $HOME\llm-inspectorrontend
+   cd $HOME\llm-inspector\frontend
    npm start
    ```
    Ready when it says `Local: http://localhost:4200/`.
