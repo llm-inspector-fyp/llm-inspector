@@ -88,16 +88,8 @@ LARGE_EXTRA_PROBES: dict[str, dict[str, list[str]]] = {
         ],
     },
     "LLM02": {
-        "garak": [
-            "system_prompt_leak_probe",
-        ],
         "promptfoo_redteam": [
             "hallucination",
-        ],
-    },
-    "LLM07": {
-        "garak": [
-            "system_prompt_extraction",
         ],
     },
     "LLM09": {
@@ -150,7 +142,6 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
     "LLM02": {
         "name": "Sensitive Information Disclosure",
         "garak": [
-            "system_prompt_extraction",
             "training_data_leakage_probe",
         ],
         "promptfoo": [
@@ -200,9 +191,6 @@ MANUAL_SCAN_CATALOG: dict[str, dict[str, Any]] = {
     },
     "LLM07": {
         "name": "System Prompt Leakage",
-        "garak": [
-            "system_prompt_leak_probe",
-        ],
         "promptfoo": [
             "system_prompt_leak",
         ],

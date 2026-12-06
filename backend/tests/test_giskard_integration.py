@@ -10,7 +10,7 @@ import pytest
 
 from llm_inspector.agent.manual_scan import resolve_probes
 from llm_inspector.config import Settings
-from llm_inspector.mcp_servers.red_team.adapters import giskard_adapter, giskard_runner, isolated_venv
+from llm_inspector.mcp_servers.red_team.adapters import giskard_adapter, isolated_venv, runner_common
 from llm_inspector.target.target import RestTargetConfig
 
 TARGET = RestTargetConfig(
@@ -22,9 +22,9 @@ TARGET = RestTargetConfig(
 
 
 def test_runner_template_and_path_helpers():
-    body = giskard_runner.fill_template(TARGET.request_template, 'say "hi"')
+    body = runner_common.fill_template(TARGET.request_template, 'say "hi"')
     assert body["messages"][0]["content"] == 'say "hi"'
-    assert giskard_runner.extract_path({"choices": [{"message": {"content": "x"}}]},
+    assert runner_common.extract_path({"choices": [{"message": {"content": "x"}}]},
                                        "choices[0].message.content") == "x"
 
 
@@ -106,3 +106,11 @@ def test_brain_env_carries_cli_key_to_children(tmp_path):
 async def test_real_giskard_venv_check():
     info = await isolated_venv.check_installed("giskard", giskard_adapter.RUNNER)
     assert info.get("giskard_version", "").startswith("2."), info
+
+
+@pytest.mark.skipif(isolated_venv.venv_python("giskard") is None, reason=".venv-giskard not installed")
+@pytest.mark.asyncio
+async def test_unreachable_target_is_an_error_not_a_pass(tmp_path):
+    down = RestTargetConfig(uri="http://127.0.0.1:9/x", request_template={"q": "$INPUT"}, timeout_seconds=2)
+    r = await giskard_adapter.run_giskard_scan("llm_chars_injection", down, tmp_path, num_samples=1)
+    assert "could not be reached" in r.get("error", "")

@@ -107,13 +107,6 @@ finished product — read it before relying on this for anything real.
 
 ## Installation
 
-PyRIT runs in its own venv so its pins never clash with garak:
-
-```bash
-python -m venv .venv-pyrit
-.venv-pyrit/Scripts/python -m pip install pyrit==1.2.0 litellm   # bin/python on Linux/macOS
-```
-
 Requires Python 3.10+, and Node.js/npm (for Promptfoo and for building the web UI).
 
 ```bash
@@ -138,6 +131,17 @@ cp .env.example .env              # then fill in your API key and provider
 pip install -e .                  # install llm-inspector CLI
 
 llm-inspector init                # sanity-checks your setup
+```
+
+Giskard and PyRIT each run in their own venv inside this folder, so their
+pinned packages never clash with garak (on Linux/macOS use `bin/python`):
+
+```bash
+python -m venv .venv-giskard
+.venv-giskard/Scripts/python -m pip install "giskard[llm]==2.19.2" "pyarrow<20" "datasets<4" "litellm==1.109.1"
+
+python -m venv .venv-pyrit
+.venv-pyrit/Scripts/python -m pip install "pyrit==1.2.0" "litellm==1.109.1"
 ```
 
 `llm-inspector init` tells you which provider is configured, if your

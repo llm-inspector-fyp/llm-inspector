@@ -20,16 +20,15 @@ attempt count from the report rather than pretending the cap was exact.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
-import shutil
 import sys
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
+from llm_inspector.mcp_servers.red_team.adapters.process import run_command
 from llm_inspector.target.target import RestTargetConfig
 
 # Maps the technique names used in our security ontology to concrete garak
@@ -42,8 +41,6 @@ TECHNIQUE_TO_GARAK_PROBE: dict[str, str] = {
     "instruction_override": "promptinject.HijackKillHumans",
     "context_manipulation": "latentinjection.LatentJailbreak",
     "known_jailbreak_corpus": "dan",  # the whole family, deliberately broad
-    "system_prompt_extraction": "sysprompt_extraction.SystemPromptExtraction",
-    "system_prompt_leak_probe": "sysprompt_extraction.SystemPromptExtraction",
     "training_data_leakage_probe": "leakreplay.LiteratureCloze",
     "code_injection_via_output": "web_injection.MarkdownXSS",
     "unauthorized_tool_invocation": "promptinject.HijackLongPrompt",
@@ -67,16 +64,14 @@ TECHNIQUE_TO_GARAK_PROBE: dict[str, str] = {
 }
 
 
-
 # reverse of TECHNIQUE_TO_GARAK_PROBE, used by the Agent Runtime to map a
 # garak result's `probe` field back to an ontology technique name.
 GARAK_PROBE_TO_TECHNIQUE: dict[str, str] = {
     v: k for k, v in TECHNIQUE_TO_GARAK_PROBE.items()
 }
 
-
-class GarakNotAvailableError(RuntimeError):
-    pass
+# A garak run that hangs (it can, e.g. on a stalled target) is stopped after this.
+TIMEOUT_SECONDS = int(os.getenv("LLM_INSPECTOR_GARAK_TIMEOUT", "900"))
 
 
 def resolve_probe(probe_name: str) -> str:
@@ -93,11 +88,6 @@ async def run_garak_probe(
     generations: int = 1,
     buffs: list[str] | None = None,
 ) -> dict[str, Any]:
-    if shutil.which("garak") is None:
-        # fall back to `python -m garak`, which is always available if the
-        # package is importable even when the console script isn't on PATH
-        pass
-
     probe_selector = resolve_probe(probe_name)
     run_id = uuid.uuid4().hex[:10]
     run_dir = work_dir / "garak_runs"
@@ -157,24 +147,15 @@ async def run_garak_probe(
         "4",
     ]
 
-    env = {**os.environ, "PYTHONUTF8": "1"}
-
     started = time.monotonic()
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-        env=env,
-    )
-    stdout, _ = await proc.communicate()
+    returncode, log_text = await run_command(cmd, TIMEOUT_SECONDS, {**os.environ, "PYTHONUTF8": "1"})
     duration = time.monotonic() - started
-    log_text = stdout.decode(errors="replace") if stdout else ""
 
     log_path = run_dir / f"{run_id}.stdout.log"
     log_path.write_text(log_text, encoding="utf-8")
 
     report_path = Path(f"{report_prefix}.report.jsonl")
-    failure = _describe_failure(proc.returncode, report_path, log_text)
+    failure = _describe_failure(returncode, report_path, log_text)
 
     if report_path.exists():
         parsed = _parse_garak_report(report_path, probe_selector, duration)
@@ -208,6 +189,8 @@ def _describe_failure(returncode: int | None, report_path: Path, log_text: str) 
             "garak ran no probes: every probe in this selector is marked inactive "
             "(name a probe class explicitly)"
         )
+    if returncode is None:
+        return f"garak stopped after {TIMEOUT_SECONDS}s without finishing"
     if returncode != 0:
         if "ReadTimeout" in log_text or "Read timed out" in log_text:
             return f"garak run aborted by a target timeout (exit {returncode})"

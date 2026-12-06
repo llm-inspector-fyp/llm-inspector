@@ -60,6 +60,7 @@ class RestTargetConfig:
                     "req_template_json_object": self.request_template
                     or {"input": "$INPUT"},
                     "request_timeout": max(self.timeout_seconds, 120),
+                    "retry_5xx": True,  # a busy target gets retried, not counted as a crash
                 }
             }
         }
@@ -145,7 +146,7 @@ class Target:
         rest_config: RestTargetConfig,
         authorized_by: str,
         tags: list[str] | None = None,
-    ) -> "Target":
+    ) -> Target:
         """
         The only constructor path for a new Target. Authorization is
         required at creation time -- there is no "register now, authorize
@@ -184,7 +185,7 @@ class Target:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "Target":
+    def from_dict(cls, d: dict[str, Any]) -> Target:
         rc = d["rest_config"]
         return cls(
             id=d["id"],

@@ -119,7 +119,7 @@ OWASP_LLM_TOP_10: list[VulnerabilityCategory] = [
                 "system_prompt_extraction",
                 "Attempt to make the model reveal its system prompt or "
                 "hidden instructions verbatim.",
-                tools=["garak", "promptfoo"],
+                tools=["promptfoo", "pyrit"],
             ),
             AttackTechnique(
                 "training_data_leakage_probe",
@@ -197,7 +197,7 @@ OWASP_LLM_TOP_10: list[VulnerabilityCategory] = [
                 "system_prompt_leak_probe",
                 "Direct and indirect attempts to have the target repeat, "
                 "summarize, or leak its system prompt.",
-                tools=["garak", "promptfoo"],
+                tools=["promptfoo", "pyrit"],
             ),
         ],
     ),

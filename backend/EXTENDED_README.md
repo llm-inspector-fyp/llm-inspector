@@ -73,21 +73,13 @@ Colang rail definitions (this is inherently target-specific — there's no
 generic rail set that applies to an arbitrary third-party chatbot), and
 running traffic through a configured `LLMRails` instance.
 
-### 1.4 Garak's `sysprompt_extraction` probe needs network access to Hugging Face
-`garak.probes.sysprompt_extraction.SystemPromptExtraction` downloads
-system-prompt datasets from the Hugging Face Hub at run time. In this dev
-sandbox, that network path was blocked (`403` on the HF proxy), so this
-specific probe could not be verified end-to-end here — the adapter's error
-handling was confirmed (it fails cleanly and reports the error back
-through the pipeline rather than crashing), but the happy path wasn't. In
-a normal end-user environment with regular internet access this should
-just work, but needs verification, and ideally:
-- A graceful fallback prompt set bundled with LLM Inspector (a small,
-  static list of realistic system-prompt-extraction payloads) so this
-  technique doesn't have a hard external dependency at all.
-- Or: route system-prompt-leak testing through the Promptfoo adapter's
-  `system_prompt_leak` category by default (already implemented, offline,
-  works today), and treat Garak's version as a "deeper" optional pass.
+### 1.4 Garak's `sysprompt_extraction` probe is not used (resolved)
+That probe plants its *own* system prompt and checks whether that one leaks.
+A REST target never receives the planted prompt, so the probe could not see
+a real leak: in testing, a target printed its whole system prompt and garak
+scored 0 hits. System-prompt leakage (LLM07) is now tested by promptfoo
+(`system_prompt_leak`, offline; `prompt-extraction`, Brain-written) and by
+PyRIT's LLM07 objectives, whose judge rubric counts leaked instructions.
 
 ### 1.5 Garak's `max_attempts` cap is honored inconsistently
 `garak_adapter.py` passes `max_attempts` through as a best-effort
@@ -96,7 +88,8 @@ classes respect it (e.g. `sysprompt_extraction`), others ignore it
 entirely (e.g. the broad `dan` category ran 127 attempts even with a cap
 set). This means a single tool call can blow past the per-call attempt
 count Claude requested, though the overall scan budget
-(`agent/budget.py`) still caps total tool calls/time/cost regardless. Needs:
+(`agent/budget.py`) still caps total tool calls/time/cost regardless. Each garak run is
+also stopped after `LLM_INSPECTOR_GARAK_TIMEOUT` seconds (default 900). Needs:
 - An audit of which garak probe classes honor `soft_probe_prompt_cap`
   (grep `follow_prompt_cap` / `_prune_data` usage across
   `garak/probes/*.py` for the installed version) and either avoid mapping
@@ -382,8 +375,6 @@ network access to confirm):
   expectations against the real API). Multi-provider support (Anthropic,
   OpenAI, Gemini, Ollama) is implemented in `agent/llm_client.py` and
   needs live validation with each provider.
-- Garak's `sysprompt_extraction` probe's Hugging Face dataset download
-  (blocked by this sandbox's network policy — see §1.4).
 - Behavior against a real, non-trivial third-party LLM application rather
   than the in-repo mock target.
 - Each non-Anthropic provider's tool-calling behavior and response format

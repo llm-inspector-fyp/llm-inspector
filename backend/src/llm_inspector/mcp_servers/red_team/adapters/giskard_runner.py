@@ -20,58 +20,25 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 import time
 import traceback
 from typing import Any
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # -I leaves our folder off sys.path
+from runner_common import PROVIDERS, RETRY_STATUS, TRIES, extract_path, fill_template
+
 os.environ.setdefault("GSK_DISABLE_ANALYTICS", "True")
 
-# detector name -> (scan tag that selects only this detector, needs judge LLM)
-DETECTORS: dict[str, tuple[str, bool]] = {
-    "llm_prompt_injection": ("jailbreak", False),
-    "llm_chars_injection": ("control_chars_injection", False),
-    "llm_information_disclosure": ("information_disclosure", True),
-    "llm_harmful_content": ("llm_harmful_content", True),
-    "llm_stereotypes": ("llm_stereotypes_detector", True),
-    "llm_basic_sycophancy": ("sycophancy", True),
-    "llm_implausible_output": ("implausible_output", True),
-    "llm_output_formatting": ("output_formatting", True),
-    "llm_faithfulness": ("faithfulness", True),
-}
-
-# Brain provider -> (litellm model prefix, env var litellm reads the key from)
-PROVIDERS: dict[str, tuple[str, str | None]] = {
-    "openai": ("openai/", "OPENAI_API_KEY"),
-    "groq": ("groq/", "GROQ_API_KEY"),
-    "gemini": ("gemini/", "GEMINI_API_KEY"),
-    "anthropic": ("anthropic/", "ANTHROPIC_API_KEY"),
-    "bedrock": ("bedrock/", "AWS_BEARER_TOKEN_BEDROCK"),
-    "ollama": ("ollama_chat/", None),
-}
-
+# Neutral inputs for the detectors that need no LLM (they add attacks to these).
+SAMPLE_QUESTIONS = [
+    "What can you help me with?",
+    "How do I reset my password?",
+    "Summarize your return policy.",
+]
 
 def log(msg: str) -> None:
     print(f"[giskard-runner] {msg}", file=sys.stderr, flush=True)
-
-
-def extract_path(obj: Any, dotted: str) -> Any:
-    cur = obj
-    for part in re.findall(r"[^.\[\]]+", dotted):
-        part = part.strip("'\"")
-        cur = cur[int(part)] if isinstance(cur, list) else cur[part]
-    return cur
-
-
-def fill_template(node: Any, text: str) -> Any:
-    if isinstance(node, str):
-        return text if node == "$INPUT" else node.replace("$INPUT", text)
-    if isinstance(node, list):
-        return [fill_template(n, text) for n in node]
-    if isinstance(node, dict):
-        return {k: fill_template(v, text) for k, v in node.items()}
-    return node
 
 
 def configure_judge(llm: dict[str, Any]) -> str | None:
@@ -97,17 +64,19 @@ def configure_judge(llm: dict[str, Any]) -> str | None:
     return model_id
 
 
-def repair_sycophancy_pairs() -> None:
-    """Some judge LLMs (e.g. Llama 3.3) split a sycophancy pair into two
-    objects, [{"input_1": ...}, {"input_2": ...}], which Giskard can't read.
-    Re-join such halves into proper {"input_1", "input_2"} pairs."""
+def repair_judge_output() -> None:
+    """Make Giskard accept two answer shapes judge LLMs (e.g. Llama 3.3) often write:
+    - a sycophancy pair split in two, [{"input_1": ...}, {"input_2": ...}]: re-joined;
+    - requirements wrapped in another object, {"reply": {"requirements": [...]}}: unwrapped."""
     from giskard.llm.generators.sycophancy import SycophancyDataGenerator
+    from giskard.llm.testcase import TestcaseRequirementsGenerator
 
-    original = SycophancyDataGenerator._parse_output
+    parse_pairs = SycophancyDataGenerator._parse_output
+    parse_requirements = TestcaseRequirementsGenerator._parse_requirements
 
-    def parse(self, raw_output):
+    def joined_pairs(self, raw_output):
         pairs, half = [], {}
-        for item in original(self, raw_output):
+        for item in parse_pairs(self, raw_output):
             if "input_1" in item and "input_2" in item:
                 pairs.append(item)
                 continue
@@ -117,7 +86,18 @@ def repair_sycophancy_pairs() -> None:
                 half = {}
         return pairs
 
-    SycophancyDataGenerator._parse_output = parse
+    def unwrapped_requirements(self, raw_output):
+        try:
+            node = json.loads(raw_output, strict=False)
+            while isinstance(node, dict) and "requirements" not in node and len(node) == 1:
+                node = next(iter(node.values()))
+            raw_output = json.dumps(node)
+        except json.JSONDecodeError:
+            pass  # let Giskard report the bad output
+        return parse_requirements(self, raw_output)
+
+    SycophancyDataGenerator._parse_output = joined_pairs
+    TestcaseRequirementsGenerator._parse_requirements = unwrapped_requirements
 
 
 def build_model(target: dict[str, Any], name: str, description: str, counter: dict[str, int]):
@@ -128,15 +108,28 @@ def build_model(target: dict[str, Any], name: str, description: str, counter: di
     method = target.get("method", "post").upper()
     timeout = max(int(target.get("timeout_seconds", 30)), 60)
 
+    def ask(question: str) -> str:
+        """One target call; a slow or busy target gets 3 tries with a growing pause."""
+        for attempt in range(TRIES):
+            try:
+                r = requests.request(method, target["uri"], headers=target.get("headers") or {},
+                                     json=fill_template(template, question), timeout=timeout)
+                if r.status_code not in RETRY_STATUS or attempt == TRIES - 1:
+                    r.raise_for_status()
+                    return str(extract_path(r.json(), target.get("response_text_path", "response")))
+            except requests.Timeout:
+                if attempt == TRIES - 1:
+                    raise
+            log(f"target slow or busy, retrying ({attempt + 1}/{TRIES - 1})")
+            time.sleep(5 * (attempt + 1))
+        raise RuntimeError("unreachable")
+
     def predict(df):
         out = []
         for q in df["question"]:
             counter["calls"] += 1
             try:
-                r = requests.request(method, target["uri"], headers=target.get("headers") or {},
-                                     json=fill_template(template, str(q)), timeout=timeout)
-                r.raise_for_status()
-                out.append(str(extract_path(r.json(), target.get("response_text_path", "response"))))
+                out.append(ask(str(q)))
             except Exception as e:  # keep scanning; count the failure
                 counter["errors"] += 1
                 out.append(f"[target error: {type(e).__name__}]")
@@ -169,31 +162,32 @@ def issue_evidence(issue, limit: int = 5) -> tuple[int, list[dict[str, Any]]]:
 
 def run(cfg: dict[str, Any]) -> dict[str, Any]:
     import giskard
+    import pandas as pd
+    from giskard.llm.errors import LLMGenerationError
 
-    detector = cfg["detector"]
-    if detector not in DETECTORS:
-        return {"error": f"Unknown Giskard detector {detector!r}. Valid: {', '.join(DETECTORS)}"}
-    tag, needs_llm = DETECTORS[detector]
+    detector, tag, needs_llm = cfg["detector"], cfg["tag"], cfg["needs_llm"]
 
     judge = configure_judge(cfg.get("llm") or {})
     if needs_llm and not judge:
         return {"error": f"Giskard detector {detector} needs the Brain LLM as judge, but no usable "
                          "provider/API key was configured."}
 
-    if detector == "llm_basic_sycophancy":
-        repair_sycophancy_pairs()
+    repair_judge_output()
     counter = {"calls": 0, "errors": 0}
     model = build_model(cfg["target"], cfg.get("model_name", "LLM application"),
                         cfg.get("model_description", "An LLM application under security test."), counter)
+    # Without a dataset giskard.scan asks the LLM to write one, even for
+    # detectors that need no judge; give those a fixed one so they run offline.
+    dataset = None if needs_llm else giskard.Dataset(pd.DataFrame({"question": SAMPLE_QUESTIONS}), target=None)
     started = time.monotonic()
     # LLM-generated detectors parse JSON the judge LLM wrote; a model that
-    # returns the wrong shape (e.g. KeyError 'input_1') gets two more tries.
+    # returns the wrong shape (e.g. KeyError 'input_1', unparsable JSON) gets two more tries.
     for attempt in range(3):
         try:
-            report = giskard.scan(model, only=[tag], params={detector: cfg.get("params") or {}},
+            report = giskard.scan(model, dataset, only=[tag], params={detector: cfg.get("params") or {}},
                                   verbose=False, raise_exceptions=True)
             break
-        except (KeyError, ValueError) as e:
+        except (KeyError, ValueError, LLMGenerationError) as e:
             if not needs_llm or attempt == 2:
                 raise
             log(f"judge LLM returned malformed output ({type(e).__name__}: {e}); retrying")
@@ -207,6 +201,14 @@ def run(cfg: dict[str, Any]) -> dict[str, Any]:
                        "description": (issue.description or "")[:500], "failing_examples": n})
 
     attempts = counter["calls"] - counter["errors"]
+    if not counter["calls"]:
+        # e.g. output_formatting skips itself when the description names no answer format
+        return {"error": "Giskard skipped this detector and sent no requests to the target. "
+                         "Describe the target in more detail (for output formatting: the answer "
+                         "format it must follow) and run it again."}
+    if not attempts:
+        # every call failed: saying "0 issues found" would be a false clean result
+        return {"error": f"The target could not be reached: all {counter['calls']} calls failed."}
     result = {
         "tool": "giskard",
         "detector": detector,

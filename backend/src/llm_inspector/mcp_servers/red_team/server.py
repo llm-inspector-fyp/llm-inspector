@@ -132,15 +132,14 @@ async def run_promptfoo_redteam(
 ) -> dict[str, Any]:
     """Run Promptfoo LLM-powered redteam (generates diverse attacks using Brain's API key). Returns attempts, successful, asr, evidence."""
     target = _get_authorized_target(target_id)
-    if not _settings.api_key:
+    if _brain_llm() is None:
         return {
             "tool": "promptfoo",
             "test_category": redteam_category,
             "mode": "llm",
             "error": (
-                "run_promptfoo_redteam requires an LLM API key for attack "
-                "generation and grading. Set your provider's API key in .env "
-                "(e.g. GROQ_API_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY)."
+                "run_promptfoo_redteam needs the Brain LLM for attack generation and "
+                "grading. Set your provider's API key in .env (e.g. GROQ_API_KEY)."
             ),
         }
     return await promptfoo_adapter.run_promptfoo_redteam(
@@ -150,7 +149,7 @@ async def run_promptfoo_redteam(
         work_dir=_settings.data_dir,
         provider=_settings.provider,
         model=_settings.model,
-        api_key=_settings.api_key,
+        api_key=_settings.api_key or "",
         purpose=purpose,
     )
 

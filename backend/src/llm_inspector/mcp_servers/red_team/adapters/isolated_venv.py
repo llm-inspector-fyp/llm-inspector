@@ -22,6 +22,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from llm_inspector.mcp_servers.red_team.adapters.process import kill_tree, start
+
 PROJECT_ROOT = Path(__file__).resolve().parents[5]
 _SCRUB_VARS = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "PYTHONSTARTUP", "PYTHONUSERBASE", "CONDA_PREFIX")
 
@@ -81,16 +83,15 @@ async def run_isolated(
     cfg_path.write_text(json.dumps(config), encoding="utf-8")
 
     with open(log_path, "wb") as log:
-        proc = await asyncio.create_subprocess_exec(
-            str(python), "-I", str(runner), str(cfg_path), str(out_path),
+        proc = await start(
+            [str(python), "-I", str(runner), str(cfg_path), str(out_path)],
             cwd=str(run_dir), env=isolated_env(brain_key, extra_env),
             stdout=log, stderr=log,
         )
         try:
             rc = await asyncio.wait_for(proc.wait(), timeout=timeout)
         except asyncio.TimeoutError:
-            proc.kill()
-            await proc.wait()
+            await kill_tree(proc)
             return {"error": f"{name} run exceeded {int(timeout)}s and was stopped. Log: {log_path}"}
 
     if not out_path.is_file():
@@ -117,7 +118,7 @@ async def check_installed(name: str, runner: Path, timeout: float = 120) -> dict
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
-        proc.kill()
+        await kill_tree(proc)
         return {"error": f"{name} check timed out"}
     if proc.returncode != 0:
         return {"error": err.decode(errors="replace")[-500:]}

@@ -18,6 +18,7 @@ as achieved or not, which becomes attempts / successful / asr / evidence.
 from __future__ import annotations
 
 import os
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -126,14 +127,7 @@ async def run_pyrit_attack(
         "objectives": objectives,
         "converters": converters or [],
         "max_turns": max(1, min(int(max_turns), 10)),
-        "target": {
-            "uri": target_config.uri,
-            "method": target_config.method,
-            "headers": target_config.headers,
-            "request_template": target_config.request_template,
-            "response_text_path": target_config.response_text_path,
-            "timeout_seconds": target_config.timeout_seconds,
-        },
+        "target": asdict(target_config),
         "llm": llm,  # provider/model/region/base_url only; the key goes via env
     }
     result = await run_isolated("pyrit", RUNNER, config, work_dir, TIMEOUT_SECONDS, brain_key=brain_key)

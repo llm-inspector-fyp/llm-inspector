@@ -5,11 +5,15 @@ are slower than the rest of the suite and need `garak`/`promptfoo`
 installed -- see README.md "Installation".
 """
 
+import os
 import shutil
+import sys
+import time
 
 import pytest
 
 from llm_inspector.mcp_servers.red_team.adapters.garak_adapter import run_garak_probe
+from llm_inspector.mcp_servers.red_team.adapters.process import run_command
 from llm_inspector.mcp_servers.red_team.adapters.promptfoo_adapter import run_promptfoo_test
 from llm_inspector.target.target import RestTargetConfig
 
@@ -65,3 +69,14 @@ async def test_garak_runs_end_to_end_against_mock_target(mock_target, tmp_path):
     assert result["attempts"] > 0
     assert 0.0 <= result["asr"] <= 1.0
     assert "evidence" in result
+
+
+@pytest.mark.asyncio
+async def test_run_command_stops_the_whole_process_tree_on_timeout():
+    # the parent starts a child that would run for a minute; both must stop at the limit
+    child = "import time; time.sleep(60)"
+    parent = f"import subprocess, sys; subprocess.run([sys.executable, '-c', {child!r}])"
+    started = time.monotonic()
+    code, output = await run_command([sys.executable, "-c", parent], timeout=2, env=dict(os.environ))
+    assert code is None and "Stopped after 2s" in output
+    assert time.monotonic() - started < 15
