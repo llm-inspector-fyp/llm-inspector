@@ -24,7 +24,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -279,12 +279,20 @@ UI_CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'sel
           "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 
 
+FRONTEND_URL = os.getenv("LLM_INSPECTOR_FRONTEND_URL", "http://localhost:4200")
+
+
 def _serve_ui(app: FastAPI) -> None:
     """Serve the built TypeScript UI (web-ui/dist) at "/". Any non-API path
     returns index.html so client-side routes like /scans/abc work on reload."""
     index = UI_DIST / "index.html"
     if not index.is_file():
-        return  # UI not built: API only (use `npm run dev` in web-ui/)
+        # No built UI here: the Angular app in frontend/ is the UI, so send
+        # anyone who opens the backend address in a browser to it.
+        @app.get("/", include_in_schema=False)
+        def to_frontend() -> RedirectResponse:
+            return RedirectResponse(FRONTEND_URL)
+        return
     app.mount("/assets", StaticFiles(directory=UI_DIST / "assets"), name="assets")
 
     @app.get("/{path:path}", include_in_schema=False)
@@ -304,7 +312,7 @@ def main() -> None:
         print(f"First start: admin password is  {app.state.auth.generated_password}", flush=True)
     print(f"LLM Inspector -> http://{host}:{port}  (API docs: /docs)", flush=True)
     if not (UI_DIST / "index.html").is_file():
-        print("UI not built yet: run `npm install && npm run build` in web-ui/", flush=True)
+        print(f"Open the app at {FRONTEND_URL} (run `npm start` in frontend/)", flush=True)
     uvicorn.run(app, host=host, port=port)
 
 
