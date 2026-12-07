@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from llm_inspector.api import accounts
 from llm_inspector.api.app import create_app
 from tests.test_api import BASE, SAME_ORIGIN, env, fake_scan  # noqa: F401  (env is a fixture)
 
@@ -41,6 +42,15 @@ async def test_register_verify_login(env, monkeypatch):
         r = await c.post("/api/v1/auth/login", json=login)
         assert r.status_code == 200 and r.json()["email"] == "a@x.io"
         assert (await c.get("/api/v1/auth/me")).json()["name"] == "A"
+
+
+def test_verification_link_carries_the_email_and_code(monkeypatch):
+    """The link in the email is opened from a mail app, so it must identify the
+    account by itself; otherwise the page posts an empty email and gets a 404."""
+    monkeypatch.setenv("LLM_INSPECTOR_APP_URL", "http://localhost:4200/")
+    link = accounts.verify_url("a+b@x.io", "123456")
+    assert link == "http://localhost:4200/verify-email?email=a%2Bb%40x.io&code=123456"
+    assert link in accounts._code_email_html("a+b@x.io", "123456", with_mascot=False)
 
 
 @pytest.mark.asyncio
