@@ -137,6 +137,32 @@ class Database:
             ).fetchall()
             return [json.loads(r["data"]) for r in rows]
 
+    def delete_target(self, target_id: str) -> None:
+        """UC-02: remove a target and its profile.
+
+        Old scans are history and are kept, so their rows still point at this
+        target id (GET /scans falls back to showing the id as the name). That
+        is why foreign keys are off for this one connection: the scans table
+        references targets. The owner row is kept while scans exist, because
+        FR-03 decides who may see a scan from the target's owner.
+        """
+        with self._conn() as conn:
+            conn.execute("PRAGMA foreign_keys=OFF")
+            has_scans = conn.execute("SELECT 1 FROM scans WHERE target_id=? LIMIT 1", (target_id,)).fetchone()
+            conn.execute("DELETE FROM targets WHERE id=?", (target_id,))
+            conn.execute("DELETE FROM target_profiles WHERE target_id=?", (target_id,))
+            if not has_scans:
+                conn.execute("DELETE FROM target_owners WHERE target_id=?", (target_id,))
+
+    def target_has_unfinished_scan(self, target_id: str) -> bool:
+        """True while a scan of this target is queued or running. A queued job
+        has no scans row yet, so the target id is read from the job request."""
+        scans = {s["id"] for s in self.list_scans(target_id)}
+        for job in self.list_jobs(("queued", "running")):
+            if job["id"] in scans or job["request"].get("target_id") == target_id:
+                return True
+        return False
+
     def set_target_owner(self, target_id: str, user_id: str) -> None:
         with self._conn() as conn:
             conn.execute("INSERT OR REPLACE INTO target_owners (target_id, user_id) VALUES (?, ?)",

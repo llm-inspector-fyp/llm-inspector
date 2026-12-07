@@ -89,3 +89,43 @@ async def test_target_profile_generate_and_approve(env, monkeypatch):
         assert saved["approved"] and saved["profile"] == "Edited."
         assert (await c.get(f"/api/v1/targets/{tid}/profile")).json()["profile"] == "Edited."
         assert (await c.get("/api/v1/targets/nope1/profile")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_delete_target(env, monkeypatch):
+    """UC-02: the owner can delete a target; nobody else can even see it."""
+    settings, db, _ = env
+    async with client_for(settings, db) as alice, client_for(settings, db) as bob:
+        for c, email in ((alice, "del-a@x.io"), (bob, "del-b@x.io")):
+            code = await signup(c, email, monkeypatch)
+            await c.post("/api/v1/auth/verify-email", json={"email": email, "code": code})
+            await c.post("/api/v1/auth/login", json={"email": email, "password": "password123"})
+        tid = (await alice.post("/api/v1/targets", json=TARGET)).json()["target_id"]
+        await alice.put(f"/api/v1/targets/{tid}/profile", json={
+            "targetType": "chatbot", "selectedFeatures": [], "profile": "A profile.",
+            "context": {"purpose": "Answers order questions."}})
+
+        assert (await bob.delete(f"/api/v1/targets/{tid}")).status_code == 404
+        assert [t["id"] for t in (await alice.get("/api/v1/targets")).json()] == [tid]
+
+        assert (await alice.delete(f"/api/v1/targets/{tid}")).status_code == 204
+        assert (await alice.get("/api/v1/targets")).json() == []
+        assert (await alice.get(f"/api/v1/targets/{tid}/profile")).status_code == 404
+        assert (await alice.delete(f"/api/v1/targets/{tid}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_delete_target_refuses_while_a_scan_runs(env, monkeypatch):
+    settings, db, _ = env
+    async with client_for(settings, db) as c:
+        code = await signup(c, "del-r@x.io", monkeypatch)
+        await c.post("/api/v1/auth/verify-email", json={"email": "del-r@x.io", "code": code})
+        await c.post("/api/v1/auth/login", json={"email": "del-r@x.io", "password": "password123"})
+        tid = (await c.post("/api/v1/targets", json=TARGET)).json()["target_id"]
+        scan = {"target_id": tid, "mode": "manual", "vulns": ["LLM01"], "tools": ["garak"], "intensity": "very_small"}
+        job = (await c.post("/api/v1/scans", json=scan)).json()["job_id"]
+        db.update_job(job, status="running")
+        r = await c.delete(f"/api/v1/targets/{tid}")
+        assert r.status_code == 409 and "running scan" in r.json()["detail"]
+        db.update_job(job, status="succeeded")
+        assert (await c.delete(f"/api/v1/targets/{tid}")).status_code == 204

@@ -162,6 +162,14 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
         db.set_target_owner(target.id, user)
         return models.TargetCreated(target_id=target.id, name=target.name)
 
+    @api.delete("/targets/{target_id}", status_code=204)
+    def delete_target(target_id: str, user: str = Depends(sessions.require)) -> None:
+        """UC-02: remove one of your own targets. Its scans are kept as history."""
+        target_or_404(target_id, user)
+        if db.target_has_unfinished_scan(target_id):
+            raise HTTPException(409, "Stop the running scan first.")
+        db.delete_target(target_id)
+
     @api.post("/targets/test-connection")
     async def test_connection(body: TargetSpec) -> models.ConnectionResult:
         try:

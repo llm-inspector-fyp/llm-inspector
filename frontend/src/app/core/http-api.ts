@@ -212,8 +212,8 @@ export class HttpApi extends Api {
   updateTarget(): Observable<Target> {
     return throwError(() => new ApiError('Editing a target is not supported by the server yet. Register it again instead.'));
   }
-  deleteTarget(): Observable<void> {
-    return throwError(() => new ApiError('Deleting a target is not supported by the server yet.'));
+  deleteTarget(id: string): Observable<void> {
+    return this.handle(this.http.delete<void>(`${this.base}/targets/${id}`));
   }
 
   // ---------- UC-03: the Context Agent on the backend writes the draft ----------
