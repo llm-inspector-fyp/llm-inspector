@@ -157,3 +157,62 @@ async def test_edit_target(env, monkeypatch):
         listed = (await alice.get("/api/v1/targets")).json()
         assert [t["id"] for t in listed] == [tid] and listed[0]["name"] == "renamed bot"
         assert (await alice.put("/api/v1/targets/nope1", json=edited)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_scan_config_is_saved_per_target_and_private(env, monkeypatch):
+    """UC-04: the chosen tests live on the server, not in one browser."""
+    settings, db, _ = env
+    async with client_for(settings, db) as alice, client_for(settings, db) as bob:
+        for c, email in ((alice, "cfg-a@x.io"), (bob, "cfg-b@x.io")):
+            code = await signup(c, email, monkeypatch)
+            await c.post("/api/v1/auth/verify-email", json={"email": email, "code": code})
+            await c.post("/api/v1/auth/login", json={"email": email, "password": "password123"})
+        tid = (await alice.post("/api/v1/targets", json=TARGET)).json()["target_id"]
+
+        assert (await alice.get(f"/api/v1/targets/{tid}/scan-config")).json() is None
+        config = {"categories": ["LLM01"], "tools": ["garak"], "intensity": "very_small",
+                  "limits": {"maxRequests": 20, "timeoutSeconds": 0, "adaptiveTestLimit": 5}}
+        saved = (await alice.put(f"/api/v1/targets/{tid}/scan-config", json=config)).json()
+        assert saved["categories"] == ["LLM01"] and saved["targetId"] == tid and saved["savedAt"]
+
+        # a second browser (a new client, same account) reads the same selection back
+        async with client_for(settings, db) as other:
+            await other.post("/api/v1/auth/login", json={"email": "cfg-a@x.io", "password": "password123"})
+            assert (await other.get(f"/api/v1/targets/{tid}/scan-config")).json()["tools"] == ["garak"]
+
+        assert (await bob.get(f"/api/v1/targets/{tid}/scan-config")).status_code == 404
+        assert (await bob.put(f"/api/v1/targets/{tid}/scan-config", json=config)).status_code == 404
+        assert (await alice.put(f"/api/v1/targets/{tid}/scan-config",
+                                json={**config, "tools": ["not-a-tool"]})).status_code == 422
+
+        assert (await alice.delete(f"/api/v1/targets/{tid}")).status_code == 204
+        assert db.get_scan_config(tid) is None  # deleting the target takes its selection with it
+
+
+@pytest.mark.asyncio
+async def test_brain_settings_never_return_the_api_key(env, monkeypatch):
+    """FR-28: the Brain LLM is stored on the server; its key only goes one way."""
+    settings, db, _ = env
+    from llm_inspector.api import profiles
+
+    async with client_for(settings, db) as c:
+        code = await signup(c, "brain@x.io", monkeypatch)
+        await c.post("/api/v1/auth/verify-email", json={"email": "brain@x.io", "code": code})
+        await c.post("/api/v1/auth/login", json={"email": "brain@x.io", "password": "password123"})
+
+        assert (await c.get("/api/v1/settings/brain")).json() is None
+        body = {"provider": "groq", "endpoint": "", "model": "llama-3.3-70b", "apiKey": "gsk-secret"}
+        saved = (await c.put("/api/v1/settings/brain", json=body)).json()
+        assert saved == {"provider": "groq", "endpoint": "", "model": "llama-3.3-70b", "hasApiKey": True}
+        assert "gsk-secret" not in (await c.get("/api/v1/settings/brain")).text
+
+        # the profile generator now uses the saved Brain LLM instead of .env
+        brain = profiles.brain_settings(db, settings)
+        assert (brain.provider, brain.model, brain.api_key) == ("groq", "llama-3.3-70b", "gsk-secret")
+
+        # an empty key box keeps the stored key
+        after = (await c.put("/api/v1/settings/brain",
+                             json={**body, "model": "llama-3.1-8b", "apiKey": ""})).json()
+        assert after["model"] == "llama-3.1-8b" and after["hasApiKey"] is True
+        assert profiles.brain_settings(db, settings).api_key == "gsk-secret"

@@ -63,6 +63,15 @@ def keep_saved_secrets(sent: dict[str, str], stored: dict[str, str]) -> dict[str
     return out
 
 
+class BrainBody(BaseModel):
+    """FR-28: the Brain LLM the Context Agent and the Critic use."""
+
+    provider: str = Field(min_length=1, max_length=40)
+    endpoint: str = Field(default="", max_length=2000)
+    model: str = Field(min_length=1, max_length=200)
+    apiKey: str = Field(default="", max_length=500)  # blank keeps the stored key
+
+
 class LoginBody(BaseModel):
     email: str = Field(default="", max_length=320)  # empty: the admin password
     password: str = Field(min_length=1, max_length=500)
@@ -156,6 +165,28 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
         account = db.get_user(user)
         return models.User(user=user, name=account["name"], email=account["email"]) if account else models.User(user=user)
 
+    # ---- Brain LLM settings (FR-28) ----------------------------------------
+    def brain_public(saved: dict | None) -> dict | None:
+        """What the browser is allowed to see: never the API key itself."""
+        if not saved:
+            return None
+        return {"provider": saved.get("provider", ""), "endpoint": saved.get("endpoint", ""),
+                "model": saved.get("model", ""), "hasApiKey": bool(saved.get("apiKey"))}
+
+    @api.get("/settings/brain")
+    def get_brain_settings() -> dict | None:
+        raw = db.get_setting(profiles.BRAIN_SETTING)
+        return brain_public(json.loads(raw) if raw else None)
+
+    @api.put("/settings/brain")
+    def save_brain_settings(body: BrainBody) -> dict:
+        raw = db.get_setting(profiles.BRAIN_SETTING)
+        stored = json.loads(raw) if raw else {}
+        saved = {"provider": body.provider, "endpoint": body.endpoint, "model": body.model,
+                 "apiKey": body.apiKey or stored.get("apiKey", "")}  # blank keeps the stored key
+        db.save_setting(profiles.BRAIN_SETTING, json.dumps(saved))
+        return brain_public(saved) or {}
+
     # ---- catalog & targets ---------------------------------------------------
     @api.get("/catalog")
     def get_catalog() -> models.Catalog:
@@ -231,7 +262,8 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
     @api.post("/targets/{target_id}/profile/generate")
     async def generate_profile(target_id: str, body: profiles.ProfileInput,
                                user: str = Depends(sessions.require)) -> dict:
-        return await profiles.generate(settings, db.get_target(target_or_404(target_id, user)), body)
+        brain = profiles.brain_settings(db, settings)  # FR-28: saved settings win over .env
+        return await profiles.generate(brain, db.get_target(target_or_404(target_id, user)), body)
 
     @api.put("/targets/{target_id}/profile")
     def approve_profile(target_id: str, body: profiles.Profile, user: str = Depends(sessions.require)) -> dict:

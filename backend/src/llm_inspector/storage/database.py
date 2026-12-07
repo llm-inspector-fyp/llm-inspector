@@ -75,6 +75,11 @@ CREATE TABLE IF NOT EXISTS users (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,         -- FR-28: app settings, e.g. the Brain LLM
+    value TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS target_profiles (
     target_id TEXT PRIMARY KEY,
     data TEXT NOT NULL
@@ -198,6 +203,16 @@ class Database:
         with self._conn() as conn:
             conn.execute("INSERT OR REPLACE INTO scan_configs (target_id, data) VALUES (?, ?)",
                          (target_id, json.dumps(data)))
+
+    # ---- settings ----
+    def get_setting(self, key: str) -> str | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+            return row["value"] if row else None
+
+    def save_setting(self, key: str, value: str) -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value))
 
     # ---- users ----
     def create_user(self, user: dict[str, Any]) -> None:

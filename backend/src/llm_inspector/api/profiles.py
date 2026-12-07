@@ -8,12 +8,34 @@ the user can still review and approve it.
 
 from __future__ import annotations
 
+import json
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from pydantic import BaseModel, Field
 
 from llm_inspector.agent.llm_client import build_llm_client
 from llm_inspector.config import Settings
+from llm_inspector.storage.database import Database
+
+BRAIN_SETTING = "brain"
+
+
+def brain_settings(db: Database, settings: Settings) -> Settings:
+    """FR-28: the Brain LLM saved on the Settings page, or the one from .env
+    when nothing has been saved. A saved entry with no key of its own keeps
+    using the key from .env."""
+    raw = db.get_setting(BRAIN_SETTING)
+    if not raw:
+        return settings
+    saved = json.loads(raw)
+    return replace(
+        settings,
+        provider=saved.get("provider") or settings.provider,
+        model=saved.get("model") or settings.model,
+        api_key=saved.get("apiKey") or settings.api_key,
+        base_url=saved.get("endpoint") or settings.base_url,
+    )
 
 
 class ProfileContext(BaseModel):

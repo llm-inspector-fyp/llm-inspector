@@ -16,10 +16,8 @@ import {
  * The backend uses its own JSON shapes; every method below translates them to the shapes the
  * screens use (models.ts), so no screen needs to know about the backend.
  *
- * The backend does not have everything the SRS needs yet. Those parts are marked "MISSING":
- *  - saved scan selection (UC-04) and Brain LLM settings: kept in this browser until the
- *    backend stores them.
- *  - report export (UC-07): built here from the scan result, which needs no backend support.
+ * One part is still built here rather than on the backend:
+ *  - report export (UC-07): built from the scan result, which needs no backend support.
  * ------------------------------------------------------------------------------------------ */
 
 // ---- backend shapes (only the fields we use) ----
@@ -53,11 +51,11 @@ interface BScanSummary {
   started_at: string; finished_at: string | null; findings_count: number; tool_calls: number;
 }
 
-/** Browser-side store for what the backend cannot keep yet (see MISSING above). */
-const LOCAL_KEY = 'llm_inspector_local';
+/** Brain LLM settings as the server returns them: the API key is never sent back. */
+interface BBrain { provider: string; endpoint: string; model: string; hasApiKey: boolean }
+
 /** what the UI shows in place of a saved API key; the server reads it as "keep the stored key" */
 const MASKED_KEY = '••••••••';
-interface Local { configs: Record<string, ScanConfig>; brain: BrainConfig | null }
 
 @Injectable()
 export class HttpApi extends Api {
@@ -82,19 +80,6 @@ export class HttpApi extends Api {
       }
       return throwError(() => new ApiError(message, fields));
     }));
-
-  private local(): Local {
-    try {
-      return { configs: {}, brain: null, ...JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}') };
-    } catch {
-      return { configs: {}, brain: null };
-    }
-  }
-  private saveLocal(update: (l: Local) => void) {
-    const l = this.local();
-    update(l);
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(l));
-  }
 
   // ---------- UC-01 ----------
   register(name: string, email: string, password: string) {
@@ -430,18 +415,24 @@ export class HttpApi extends Api {
     }));
   }
 
-  // ---------- Brain LLM settings (MISSING in backend: the server reads its Brain LLM from .env) ----------
-  getBrainConfig() {
-    // until per-user settings exist, the server's own Brain LLM (.env) is used, so scans are never blocked here
-    return of(this.local().brain ?? { provider: 'server', endpoint: '', model: 'Configured on the server (.env)', apiKey: '', validated: true });
+  // ---------- Brain LLM settings (FR-28) ----------
+  /** The server never sends the API key back, only whether it has one. */
+  private toBrain(b: BBrain | null): BrainConfig {
+    if (!b) return { provider: 'server', endpoint: '', model: 'Configured on the server (.env)', apiKey: '', validated: true };
+    return { provider: b.provider, endpoint: b.endpoint, model: b.model, apiKey: '', validated: true };
   }
-  saveBrainConfig(config: BrainConfig) {
+  getBrainConfig(): Observable<BrainConfig | null> {
+    // nothing saved: the server falls back to its own Brain LLM (.env), so scans are never blocked here
+    return this.handle(this.http.get<BBrain | null>(`${this.base}/settings/brain`)).pipe(map(b => this.toBrain(b)));
+  }
+  saveBrainConfig(config: BrainConfig): Observable<BrainConfig> {
     const fields: Record<string, string> = {};
     if (!config.model.trim()) fields['model'] = 'Model name is required.';
+    if (config.provider === 'ollama' && !config.endpoint.trim()) fields['endpoint'] = 'Enter the Ollama URL.';
     if (Object.keys(fields).length) return throwError(() => new ApiError('Please correct the highlighted fields.', fields));
-    // only the provider and model are kept; the key stays on the server in .env
-    const saved = { ...config, apiKey: '', validated: true };
-    this.saveLocal(l => { l.brain = saved; });
-    return of(saved);
+    // an empty key box keeps the key already stored on the server
+    const { provider, endpoint, model, apiKey } = config;
+    return this.handle(this.http.put<BBrain>(`${this.base}/settings/brain`, { provider, endpoint, model, apiKey }))
+      .pipe(map(b => this.toBrain(b)));
   }
 }
