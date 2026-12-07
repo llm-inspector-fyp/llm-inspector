@@ -129,3 +129,31 @@ async def test_delete_target_refuses_while_a_scan_runs(env, monkeypatch):
         assert r.status_code == 409 and "running scan" in r.json()["detail"]
         db.update_job(job, status="succeeded")
         assert (await c.delete(f"/api/v1/targets/{tid}")).status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_edit_target(env, monkeypatch):
+    """UC-02: editing keeps the id, the created_at and the saved API key."""
+    settings, db, _ = env
+    async with client_for(settings, db) as alice, client_for(settings, db) as bob:
+        for c, email in ((alice, "ed-a@x.io"), (bob, "ed-b@x.io")):
+            code = await signup(c, email, monkeypatch)
+            await c.post("/api/v1/auth/verify-email", json={"email": email, "code": code})
+            await c.post("/api/v1/auth/login", json={"email": email, "password": "password123"})
+        secret = {**TARGET, "headers": {"Content-Type": "application/json", "Authorization": "Bearer real-key"}}
+        tid = (await alice.post("/api/v1/targets", json=secret)).json()["target_id"]
+        created_at = db.get_target(tid)["created_at"]
+
+        edited = {**secret, "name": "renamed bot", "body_template": {"model": "qwen2.5:0.5b", "input": "$INPUT"},
+                  "headers": {"Content-Type": "application/json", "Authorization": "Bearer ••••••••"}}
+        assert (await bob.put(f"/api/v1/targets/{tid}", json=edited)).status_code == 404
+        assert (await alice.put(f"/api/v1/targets/{tid}", json=edited)).status_code == 200
+
+        after = db.get_target(tid)
+        assert after["name"] == "renamed bot" and after["created_at"] == created_at
+        assert after["rest_config"]["request_template"]["model"] == "qwen2.5:0.5b"
+        assert after["rest_config"]["headers"]["Authorization"] == "Bearer real-key"  # masked value kept the key
+
+        listed = (await alice.get("/api/v1/targets")).json()
+        assert [t["id"] for t in listed] == [tid] and listed[0]["name"] == "renamed bot"
+        assert (await alice.put("/api/v1/targets/nope1", json=edited)).status_code == 404

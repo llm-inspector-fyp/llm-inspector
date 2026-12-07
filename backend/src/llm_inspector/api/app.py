@@ -35,6 +35,7 @@ from llm_inspector.config import Settings, get_settings
 from llm_inspector.jobs import TERMINAL_STATUSES, ScanJobRunner
 from llm_inspector.storage.database import Database
 from llm_inspector.target.manager import TargetManager
+from llm_inspector.target.target import RestTargetConfig, Target
 from llm_inspector.api.auth import WebAuth
 from llm_inspector.api.schemas import (
     ID_PATTERN,
@@ -43,6 +44,22 @@ from llm_inspector.api.schemas import (
     TargetSpec,
 )
 from llm_inspector.api.url_guard import BlockedURLError, check_url
+
+
+MASKED = "•"  # the bullet the UI shows instead of a saved API key
+
+
+def keep_saved_secrets(sent: dict[str, str], stored: dict[str, str]) -> dict[str, str]:
+    """Headers for an edited target: a value the UI could not fill in (empty, or
+    only the bullets it shows for a saved key) keeps the stored value."""
+    out = dict(sent)
+    for name, value in sent.items():
+        blank = not value.strip() or MASKED in value
+        if blank and name in stored:
+            out[name] = stored[name]
+        elif blank:
+            out.pop(name)
+    return out
 
 
 class LoginBody(BaseModel):
@@ -160,6 +177,34 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
             authorized_by=body.authorized_by, tags=body.tags,
         )
         db.set_target_owner(target.id, user)
+        return models.TargetCreated(target_id=target.id, name=target.name)
+
+    @api.put("/targets/{target_id}")
+    def update_target(target_id: str, body: TargetRegister,
+                      user: str = Depends(sessions.require)) -> models.TargetCreated:
+        """UC-02: edit one of your own targets. Same body as POST /targets.
+
+        The stored API key is never sent to the browser, so the edit form sends
+        back a masked or empty value for it; such a header keeps the key that is
+        already stored (see keep_saved_secrets).
+        """
+        stored = db.get_target(target_or_404(target_id, user))
+        try:
+            check_url(body.url)
+        except BlockedURLError as e:
+            raise HTTPException(400, str(e)) from e
+        target = Target.from_dict(stored)
+        target.name, target.description = body.name, body.description
+        target.authorized_by = body.authorized_by or target.authorized_by
+        target.tags = body.tags
+        target.rest_config = RestTargetConfig(
+            uri=body.url, method=body.method,  # type: ignore[arg-type]
+            headers=keep_saved_secrets(body.headers, target.rest_config.headers),
+            request_template=body.body_template,
+            response_text_path=body.response_path or "response",
+            timeout_seconds=target.rest_config.timeout_seconds,
+        )
+        db.upsert_target(target.id, target.to_dict(), target.created_at)  # created_at is never overwritten
         return models.TargetCreated(target_id=target.id, name=target.name)
 
     @api.delete("/targets/{target_id}", status_code=204)

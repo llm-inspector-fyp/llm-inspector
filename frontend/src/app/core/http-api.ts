@@ -55,6 +55,8 @@ interface BScanSummary {
 
 /** Browser-side store for what the backend cannot keep yet (see MISSING above). */
 const LOCAL_KEY = 'llm_inspector_local';
+/** what the UI shows in place of a saved API key; the server reads it as "keep the stored key" */
+const MASKED_KEY = '••••••••';
 interface Local { configs: Record<string, ScanConfig>; brain: BrainConfig | null }
 
 @Injectable()
@@ -131,7 +133,7 @@ export class HttpApi extends Api {
         model: tag('model') ?? String(b.rest_config.request_template?.['model'] ?? ''),
         authType: !headerName ? 'none' : bearer ? 'bearer' : 'header',
         authHeaderName: headerName && !bearer ? headerName : '',
-        apiKey: headerName ? '••••••••' : '',
+        apiKey: headerName ? MASKED_KEY : '',
         responsePath: b.rest_config.response_text_path,
       },
       authorizationConfirmed: b.authorized,
@@ -157,12 +159,14 @@ export class HttpApi extends Api {
     return { url: input.apiEndpoint.trim(), method: 'post' as const, headers, body_template, response_path: c.responsePath };
   }
 
-  private checkInput(input: TargetInput): ApiError | null {
+  /** `keepsSavedKey`: editing a target and leaving the key box empty, which keeps the stored key. */
+  private checkInput(input: TargetInput, keepsSavedKey = false): ApiError | null {
     const fields: Record<string, string> = {};
     if (!input.name.trim()) fields['name'] = 'Target name is required.';
     if (!/^https?:\/\/.+/.test(input.apiEndpoint.trim())) fields['apiEndpoint'] = 'Enter a full URL starting with http:// or https://';
     if (!input.apiConfig.model.trim()) fields['model'] = 'Model name is required.';
-    if (input.apiConfig.authType !== 'none' && !input.apiConfig.apiKey.trim()) fields['apiKey'] = 'An API key is required for this authentication type.';
+    if (input.apiConfig.authType === 'header' && !input.apiConfig.authHeaderName.trim()) fields['authHeaderName'] = 'Header name is required.';
+    if (!keepsSavedKey && input.apiConfig.authType !== 'none' && !input.apiConfig.apiKey.trim()) fields['apiKey'] = 'An API key is required for this authentication type.';
     return Object.keys(fields).length ? new ApiError('Please correct the highlighted fields.', fields) : null;
   }
 
@@ -209,8 +213,31 @@ export class HttpApi extends Api {
       switchMap(r => this.getTarget(r.target_id)),
     );
   }
-  updateTarget(): Observable<Target> {
-    return throwError(() => new ApiError('Editing a target is not supported by the server yet. Register it again instead.'));
+  updateTarget(id: string, input: TargetInput): Observable<Target> {
+    // The server never sends a saved API key back, so an empty key box on the
+    // edit form means "keep the stored key": the masked value goes up instead
+    // and the server puts the stored one back.
+    const keepsSavedKey = input.apiConfig.authType !== 'none' && !input.apiConfig.apiKey.trim();
+    const bad = this.checkInput(input, keepsSavedKey);
+    if (bad) return throwError(() => bad);
+    if (!input.authorizationConfirmed) {
+      return throwError(() => new ApiError('You must confirm that you are authorized to test this target.', { authorizationConfirmed: 'Authorization is required.' }));
+    }
+    const sent = keepsSavedKey ? { ...input, apiConfig: { ...input.apiConfig, apiKey: MASKED_KEY } } : input;
+    // FR-08: only save a target that answers. With a kept key there is no key
+    // here to test with, so that check is skipped and the stored key stands.
+    const checked: Observable<unknown> = keepsSavedKey ? of(null)
+      : this.testConnection(input).pipe(switchMap(c => c.ok ? of(c) : throwError(() => new ApiError(c.message))));
+    return checked.pipe(
+      switchMap(() => this.handle(this.http.put<{ target_id: string }>(`${this.base}/targets/${id}`, {
+        ...this.toSpec(sent),
+        name: input.name.trim(),
+        description: input.authorizedScope,
+        authorized_by: (JSON.parse(localStorage.getItem('llm_inspector_user') || '{}').email as string) || 'web user',
+        tags: [`provider:${input.apiConfig.provider}`, `model:${input.apiConfig.model}`],
+      }))),
+      switchMap(r => this.getTarget(r.target_id)),
+    );
   }
   deleteTarget(id: string): Observable<void> {
     return this.handle(this.http.delete<void>(`${this.base}/targets/${id}`));
