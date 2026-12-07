@@ -80,6 +80,11 @@ CREATE TABLE IF NOT EXISTS target_profiles (
     data TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS scan_configs (
+    target_id TEXT PRIMARY KEY,   -- UC-04: the saved categories, tools and limits
+    data TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS target_owners (
     target_id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL
@@ -138,7 +143,7 @@ class Database:
             return [json.loads(r["data"]) for r in rows]
 
     def delete_target(self, target_id: str) -> None:
-        """UC-02: remove a target and its profile.
+        """UC-02: remove a target, its profile and its saved scan settings.
 
         Old scans are history and are kept, so their rows still point at this
         target id (GET /scans falls back to showing the id as the name). That
@@ -151,6 +156,7 @@ class Database:
             has_scans = conn.execute("SELECT 1 FROM scans WHERE target_id=? LIMIT 1", (target_id,)).fetchone()
             conn.execute("DELETE FROM targets WHERE id=?", (target_id,))
             conn.execute("DELETE FROM target_profiles WHERE target_id=?", (target_id,))
+            conn.execute("DELETE FROM scan_configs WHERE target_id=?", (target_id,))
             if not has_scans:
                 conn.execute("DELETE FROM target_owners WHERE target_id=?", (target_id,))
 
@@ -181,6 +187,16 @@ class Database:
     def save_profile(self, target_id: str, data: dict[str, Any]) -> None:
         with self._conn() as conn:
             conn.execute("INSERT OR REPLACE INTO target_profiles (target_id, data) VALUES (?, ?)",
+                         (target_id, json.dumps(data)))
+
+    def get_scan_config(self, target_id: str) -> dict[str, Any] | None:
+        with self._conn() as conn:
+            row = conn.execute("SELECT data FROM scan_configs WHERE target_id=?", (target_id,)).fetchone()
+            return json.loads(row["data"]) if row else None
+
+    def save_scan_config(self, target_id: str, data: dict[str, Any]) -> None:
+        with self._conn() as conn:
+            conn.execute("INSERT OR REPLACE INTO scan_configs (target_id, data) VALUES (?, ?)",
                          (target_id, json.dumps(data)))
 
     # ---- users ----

@@ -39,6 +39,7 @@ from llm_inspector.target.target import RestTargetConfig, Target
 from llm_inspector.api.auth import WebAuth
 from llm_inspector.api.schemas import (
     ID_PATTERN,
+    ScanConfigBody,
     ScanRequest,
     TargetRegister,
     TargetSpec,
@@ -237,6 +238,20 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
         saved = {**body.model_dump(), "targetId": target_or_404(target_id, user), "approved": True,
                  "createdAt": datetime.now(timezone.utc).isoformat()}
         db.save_profile(target_id, saved)
+        return saved
+
+    # ---- saved test selection (UC-04) -------------------------------------
+    @api.get("/targets/{target_id}/scan-config")
+    def get_scan_config(target_id: str, user: str = Depends(sessions.require)) -> dict | None:
+        """The tests and tools saved for this target, or null if none are saved."""
+        return db.get_scan_config(target_or_404(target_id, user))
+
+    @api.put("/targets/{target_id}/scan-config")
+    def save_scan_config(target_id: str, body: ScanConfigBody,
+                         user: str = Depends(sessions.require)) -> dict:
+        saved = {**body.model_dump(), "targetId": target_or_404(target_id, user),
+                 "savedAt": datetime.now(timezone.utc).isoformat()}
+        db.save_scan_config(target_id, saved)
         return saved
 
     @api.get("/ollama/models")

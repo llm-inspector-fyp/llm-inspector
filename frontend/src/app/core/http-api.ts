@@ -120,7 +120,6 @@ export class HttpApi extends Api {
 
   // ---------- UC-02 ----------
   private toTarget(b: BTarget): Target {
-    const l = this.local();
     const tag = (k: string) => b.tags.find(t => t.startsWith(k + ':'))?.slice(k.length + 1);
     const headers = b.rest_config.headers ?? {};
     const headerName = Object.keys(headers).find(h => h.toLowerCase() !== 'content-type');
@@ -141,7 +140,7 @@ export class HttpApi extends Api {
       connectionStatus: 'ok', // the backend only stores targets that passed our connection check
       registeredAt: b.created_at,
       hasApprovedProfile: false, // filled in by listTargets
-      hasScanConfig: !!l.configs[b.id],
+      hasScanConfig: false,       // filled in by listTargets
     };
   }
 
@@ -171,9 +170,11 @@ export class HttpApi extends Api {
   }
 
   listTargets() {
-    // shortcut: one profile request per target to fill hasApprovedProfile; fine for a handful of targets, add the flag to GET /targets if lists grow
+    // shortcut: one profile and one scan-config request per target to fill the two flags; fine for a handful of targets, add the flags to GET /targets if lists grow
     return this.handle(this.http.get<BTarget[]>(`${this.base}/targets`)).pipe(
-      switchMap(list => list.length ? forkJoin(list.map(t => this.getProfile(t.id).pipe(map(p => ({ ...this.toTarget(t), hasApprovedProfile: !!p?.approved }))))) : of([])),
+      switchMap(list => list.length ? forkJoin(list.map(t => forkJoin([this.getProfile(t.id), this.getScanConfig(t.id)]).pipe(
+        map(([p, c]) => ({ ...this.toTarget(t), hasApprovedProfile: !!p?.approved, hasScanConfig: !!c })),
+      ))) : of([])),
     );
   }
   getTarget(id: string) {
@@ -290,23 +291,24 @@ export class HttpApi extends Api {
     return of({ categories: [...cats], tools: ['garak', 'promptfoo'], reasons });
     }));
   }
-  getScanConfig(targetId: string) { return of(this.local().configs[targetId] ?? null); }
-  saveScanConfig(config: ScanConfig) {
+  getScanConfig(targetId: string): Observable<ScanConfig | null> {
+    return this.handle(this.http.get<ScanConfig | null>(`${this.base}/targets/${targetId}/scan-config`));
+  }
+  saveScanConfig(config: ScanConfig): Observable<ScanConfig> {
     const fields: Record<string, string> = {};
     if (!config.categories.length) fields['categories'] = 'Select at least one test category.';
     if (!config.tools.length) fields['tools'] = 'Select at least one security tool.';
     if (!(config.limits.maxRequests >= 1 && config.limits.maxRequests <= 500)) fields['maxRequests'] = 'Enter a number from 1 to 500.';
     if (Object.keys(fields).length) return throwError(() => new ApiError('Please correct the highlighted settings.', fields));
-    const saved = { ...config, savedAt: new Date().toISOString() };
-    this.saveLocal(l => { l.configs[config.targetId] = saved; });
-    return of(saved);
+    const { categories, tools, intensity, limits } = config;
+    return this.handle(this.http.put<ScanConfig>(
+      `${this.base}/targets/${config.targetId}/scan-config`, { categories, tools, intensity: intensity || 'small', limits }));
   }
 
   // ---------- UC-05 ----------
   startScan(targetId: string): Observable<ScanRun> {
-    const config = this.local().configs[targetId];
+    return forkJoin([this.getScanConfig(targetId), this.getProfile(targetId)]).pipe(switchMap(([config, profile]) => {
     if (!config) return throwError(() => new ApiError('Scan blocked: no tests and tools are selected for this target.'));
-    return this.getProfile(targetId).pipe(switchMap(profile => {
     if (!profile?.approved) return throwError(() => new ApiError('Scan blocked: the target has no approved profile.'));
     return this.handle(this.http.post<{ job_id: string }>(`${this.base}/scans`, {
       mode: 'manual',

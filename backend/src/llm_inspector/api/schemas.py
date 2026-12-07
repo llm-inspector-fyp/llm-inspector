@@ -61,6 +61,26 @@ class ScanRequest(_Strict):
             raise ValueError("Select at least one vulnerability category and one tool.")
 
 
+class ScanLimits(_Strict):
+    maxRequests: int = Field(default=20, ge=1, le=500)
+    timeoutSeconds: int = Field(default=0, ge=0, le=86400)
+    adaptiveTestLimit: int = Field(default=5, ge=0, le=100)
+
+
+class ScanConfigBody(_Strict):
+    """UC-04: the tests and tools chosen for a target, saved on the server so
+    the choice survives a different browser or laptop."""
+
+    categories: list[str] = Field(min_length=1, max_length=len(MANUAL_SCAN_CATALOG))
+    tools: list[str] = Field(min_length=1, max_length=len(TOOLS))
+    intensity: str = "medium"
+    limits: ScanLimits = Field(default_factory=ScanLimits)
+
+    _known_categories = field_validator("categories")(ScanRequest._known_vulns.__func__)  # type: ignore[attr-defined]
+    _known_tools = field_validator("tools")(ScanRequest._known_tools.__func__)  # type: ignore[attr-defined]
+    _known_intensity = field_validator("intensity")(ScanRequest._known_intensity.__func__)  # type: ignore[attr-defined]
+
+
 class TargetSpec(_Strict):
     url: str = Field(min_length=1, max_length=2000)
     method: Literal["get", "post", "put", "patch"] = "post"
