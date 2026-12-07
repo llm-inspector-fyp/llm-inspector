@@ -46,7 +46,7 @@ import { ThemeToggleComponent } from '../core/theme';
           @if (resent()) { <div class="alert alert-ok">A new code has been sent.</div> }
 
           <form (ngSubmit)="submit()">
-            @if (!email()) {
+            @if (!(email() ?? '')) {
               <div class="field">
                 <label for="email">Email address</label>
                 <input id="email" type="email" name="email" [(ngModel)]="typedEmail" autocomplete="email"
@@ -85,11 +85,13 @@ export class VerifyEmailComponent implements OnInit {
   error = signal('');
 
   ngOnInit() {
-    if (/^\d{6}$/.test(this.linkCode().trim())) this.code = this.linkCode().trim();
+    // a query param that is not in the URL arrives as undefined, not as the default above
+    const fromLink = (this.linkCode() ?? '').trim();
+    if (/^\d{6}$/.test(fromLink)) this.code = fromLink;
   }
 
   /** the address to verify: from the link, or typed on this page */
-  address(): string { return (this.email() || this.typedEmail).trim(); }
+  address(): string { return ((this.email() ?? '') || this.typedEmail).trim(); }
 
   useDemoCode(event: Event) { event.preventDefault(); this.code = this.demoCode(); }
 

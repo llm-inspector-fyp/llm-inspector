@@ -182,8 +182,11 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
     def save_brain_settings(body: BrainBody) -> dict:
         raw = db.get_setting(profiles.BRAIN_SETTING)
         stored = json.loads(raw) if raw else {}
+        # a blank key box keeps the stored key, but only while the provider is
+        # the same one: another provider's key would only fail confusingly
+        keep = stored.get("apiKey", "") if stored.get("provider") == body.provider else ""
         saved = {"provider": body.provider, "endpoint": body.endpoint, "model": body.model,
-                 "apiKey": body.apiKey or stored.get("apiKey", "")}  # blank keeps the stored key
+                 "apiKey": body.apiKey or keep}
         db.save_setting(profiles.BRAIN_SETTING, json.dumps(saved))
         return brain_public(saved) or {}
 

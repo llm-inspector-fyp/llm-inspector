@@ -216,3 +216,8 @@ async def test_brain_settings_never_return_the_api_key(env, monkeypatch):
                              json={**body, "model": "llama-3.1-8b", "apiKey": ""})).json()
         assert after["model"] == "llama-3.1-8b" and after["hasApiKey"] is True
         assert profiles.brain_settings(db, settings).api_key == "gsk-secret"
+
+        # ... but switching provider does not carry the old provider's key over
+        moved = (await c.put("/api/v1/settings/brain",
+                             json={"provider": "openai", "endpoint": "", "model": "gpt-4o", "apiKey": ""})).json()
+        assert moved["hasApiKey"] is False
