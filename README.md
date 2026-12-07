@@ -40,10 +40,12 @@ The app has three parts. All three must be running:
    git clone https://github.com/llm-inspector-fyp/llm-inspector.git
    cd llm-inspector\backend
    py -3.12 -m venv .venv
-   .venv\Scripts\python -m pip install -e .
+   .venv\Scripts\python -m pip install -e ".[dev]"
    .venv\Scripts\python -m pip install garak
    npm install -g promptfoo
    ```
+   `".[dev]"` is what brings in pytest, so `.venv\Scripts\python -m pytest -q` works.
+   Plain `pip install -e .` installs the app only and `pytest` is then "No module named pytest".
 4. Make the settings file: copy `.env.example` to `.env` in the same `backend` folder
    (`copy .env.example .env`), open it in Notepad and set these lines.
    **Ask Amama for the email key privately. Never put `.env` on GitHub or in a group chat.**
@@ -107,7 +109,9 @@ The app has three parts. All three must be running:
 | Test connection fails, or every test in a scan is "failed" | Ollama is not running, or the model is missing. Open Ollama and run `ollama list`. |
 | "We could not send the verification email" | Check the SMTP lines in `.env`. Some networks block port 587; use 2525. |
 | "Port 4200 is already in use" | Another `npm start` is still running. Close that window, or press `y` to use another port. |
-| Login says "Verify your email" | Open the verification page from the email, or register again with the code. |
+| `pytest` says "No module named pytest" | The venv was made with `pip install -e .`. Run `.venv\Scripts\python -m pip install -e ".[dev]"`. |
+| Two promptfoo tests fail with `WinError 193` | Known on Windows: pytest cannot launch the promptfoo npm shim. The other tests must still pass. |
+| Login says "Verify your email" | Click **Open LLM Inspector** in the email. The link carries your address and code, so it works in any browser. |
 
 ## Backend
 
