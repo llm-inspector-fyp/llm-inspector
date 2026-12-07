@@ -21,6 +21,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from email.message import EmailMessage
+from urllib.parse import urlencode
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
@@ -78,9 +79,23 @@ def _step(n: int, title: str, text: str) -> str:
       </tr></table></td></tr>"""
 
 
-def _code_email_html(code: str, with_mascot: bool) -> str:
-    """Verification email in the website's colours. Tables and inline styles only, so mail apps render it."""
+def verify_url(email: str, code: str = "") -> str:
+    """Link to the verification page that works in any browser.
+
+    The email address has to travel in the link: the verification page is
+    opened from a mail app, so it has nothing from the browser the account was
+    created in. Without it the page posts an empty email and the server answers
+    "No account was found for this email". The code is carried too, so the page
+    fills it in for the user.
+    """
     app_url = os.getenv("LLM_INSPECTOR_APP_URL", "http://localhost:4200").rstrip("/")
+    query = {"email": email} if not code else {"email": email, "code": code}
+    return f"{app_url}/verify-email?{urlencode(query)}"
+
+
+def _code_email_html(email: str, code: str, with_mascot: bool) -> str:
+    """Verification email in the website's colours. Tables and inline styles only, so mail apps render it."""
+    link = verify_url(email, code)
     mascot = ('<img src="cid:mascot" width="150" alt="LLM Inspector mascot waving" '
               'style="display:block;margin:0 auto 4px;width:150px;max-width:60%;height:auto;border:0;">') if with_mascot else ""
     digits = "".join(
@@ -114,8 +129,13 @@ def _code_email_html(code: str, with_mascot: bool) -> str:
     <table role="presentation" cellpadding="0" cellspacing="0" style="background:#effff7;border-radius:14px;padding:14px 12px;"><tr>{digits}</tr></table>
     <div style="font-size:12px;color:#556b78;margin-top:10px;">&#9201; Expires in <b style="color:#2a1b3d;">10 minutes</b></div>
   </td></tr>
-  <tr><td align="center" style="padding:16px 28px 24px;">
-    <a href="{app_url}/verify-email" style="display:inline-block;background:#a5ffd6;color:#2a1b3d;font-size:15px;font-weight:700;text-decoration:none;padding:13px 30px;border-radius:10px;border:1px solid #4fd9a0;">Open LLM Inspector &rarr;</a>
+  <tr><td align="center" style="padding:16px 28px 10px;">
+    <a href="{link}" style="display:inline-block;background:#a5ffd6;color:#2a1b3d;font-size:15px;font-weight:700;text-decoration:none;padding:13px 30px;border-radius:10px;border:1px solid #4fd9a0;">Open LLM Inspector &rarr;</a>
+    <div style="font-size:12px;color:#556b78;margin-top:12px;">The button opens the page with your email and code already filled in.</div>
+  </td></tr>
+  <tr><td align="center" style="padding:0 28px 24px;">
+    <div style="font-size:12px;color:#556b78;">Or type the code yourself &mdash; copy it from here:</div>
+    <div style="margin-top:6px;font-family:Consolas,Menlo,monospace;font-size:20px;font-weight:700;letter-spacing:6px;color:#2a1b3d;user-select:all;">{code}</div>
   </td></tr>
   <tr><td style="padding:0 28px;"><div style="border-top:1px solid #dfe4ec;"></div></td></tr>
   <tr><td style="padding:20px 28px 6px;">
@@ -144,10 +164,11 @@ def send_code(email: str, code: str) -> dict:
         msg["To"] = email
         msg.set_content(
             f"Your LLM Inspector verification code is {code}.\n\n"
+            f"Open this link to verify in any browser:\n{verify_url(email, code)}\n\n"
             "It expires in 10 minutes. If you did not create an account, you can ignore this email.\n"
         )
         with_mascot = MASCOT.exists()
-        msg.add_alternative(_code_email_html(code, with_mascot), subtype="html")
+        msg.add_alternative(_code_email_html(email, code, with_mascot), subtype="html")
         if with_mascot:
             msg.get_payload()[1].add_related(MASCOT.read_bytes(), "image", "jpeg", cid="<mascot>")
         try:

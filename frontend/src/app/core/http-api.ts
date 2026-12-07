@@ -16,10 +16,8 @@ import {
  * The backend uses its own JSON shapes; every method below translates them to the shapes the
  * screens use (models.ts), so no screen needs to know about the backend.
  *
- * The backend does not have everything the SRS needs yet. Those parts are marked "MISSING":
- *  - saved scan selection (UC-04) and Brain LLM settings: kept in this browser until the
- *    backend stores them.
- *  - report export (UC-07): built here from the scan result, which needs no backend support.
+ * One part is still built here rather than on the backend:
+ *  - report export (UC-07): built from the scan result, which needs no backend support.
  * ------------------------------------------------------------------------------------------ */
 
 // ---- backend shapes (only the fields we use) ----
@@ -53,9 +51,11 @@ interface BScanSummary {
   started_at: string; finished_at: string | null; findings_count: number; tool_calls: number;
 }
 
-/** Browser-side store for what the backend cannot keep yet (see MISSING above). */
-const LOCAL_KEY = 'llm_inspector_local';
-interface Local { configs: Record<string, ScanConfig>; brain: BrainConfig | null }
+/** Brain LLM settings as the server returns them: the API key is never sent back. */
+interface BBrain { provider: string; endpoint: string; model: string; hasApiKey: boolean }
+
+/** what the UI shows in place of a saved API key; the server reads it as "keep the stored key" */
+const MASKED_KEY = '••••••••';
 
 @Injectable()
 export class HttpApi extends Api {
@@ -81,19 +81,6 @@ export class HttpApi extends Api {
       return throwError(() => new ApiError(message, fields));
     }));
 
-  private local(): Local {
-    try {
-      return { configs: {}, brain: null, ...JSON.parse(localStorage.getItem(LOCAL_KEY) || '{}') };
-    } catch {
-      return { configs: {}, brain: null };
-    }
-  }
-  private saveLocal(update: (l: Local) => void) {
-    const l = this.local();
-    update(l);
-    localStorage.setItem(LOCAL_KEY, JSON.stringify(l));
-  }
-
   // ---------- UC-01 ----------
   register(name: string, email: string, password: string) {
     return this.handle(this.http.post<RegisterResult>(`${this.base}/auth/register`, { name, email, password }));
@@ -118,7 +105,6 @@ export class HttpApi extends Api {
 
   // ---------- UC-02 ----------
   private toTarget(b: BTarget): Target {
-    const l = this.local();
     const tag = (k: string) => b.tags.find(t => t.startsWith(k + ':'))?.slice(k.length + 1);
     const headers = b.rest_config.headers ?? {};
     const headerName = Object.keys(headers).find(h => h.toLowerCase() !== 'content-type');
@@ -131,7 +117,7 @@ export class HttpApi extends Api {
         model: tag('model') ?? String(b.rest_config.request_template?.['model'] ?? ''),
         authType: !headerName ? 'none' : bearer ? 'bearer' : 'header',
         authHeaderName: headerName && !bearer ? headerName : '',
-        apiKey: headerName ? '••••••••' : '',
+        apiKey: headerName ? MASKED_KEY : '',
         responsePath: b.rest_config.response_text_path,
       },
       authorizationConfirmed: b.authorized,
@@ -139,7 +125,7 @@ export class HttpApi extends Api {
       connectionStatus: 'ok', // the backend only stores targets that passed our connection check
       registeredAt: b.created_at,
       hasApprovedProfile: false, // filled in by listTargets
-      hasScanConfig: !!l.configs[b.id],
+      hasScanConfig: false,       // filled in by listTargets
     };
   }
 
@@ -157,19 +143,23 @@ export class HttpApi extends Api {
     return { url: input.apiEndpoint.trim(), method: 'post' as const, headers, body_template, response_path: c.responsePath };
   }
 
-  private checkInput(input: TargetInput): ApiError | null {
+  /** `keepsSavedKey`: editing a target and leaving the key box empty, which keeps the stored key. */
+  private checkInput(input: TargetInput, keepsSavedKey = false): ApiError | null {
     const fields: Record<string, string> = {};
     if (!input.name.trim()) fields['name'] = 'Target name is required.';
     if (!/^https?:\/\/.+/.test(input.apiEndpoint.trim())) fields['apiEndpoint'] = 'Enter a full URL starting with http:// or https://';
     if (!input.apiConfig.model.trim()) fields['model'] = 'Model name is required.';
-    if (input.apiConfig.authType !== 'none' && !input.apiConfig.apiKey.trim()) fields['apiKey'] = 'An API key is required for this authentication type.';
+    if (input.apiConfig.authType === 'header' && !input.apiConfig.authHeaderName.trim()) fields['authHeaderName'] = 'Header name is required.';
+    if (!keepsSavedKey && input.apiConfig.authType !== 'none' && !input.apiConfig.apiKey.trim()) fields['apiKey'] = 'An API key is required for this authentication type.';
     return Object.keys(fields).length ? new ApiError('Please correct the highlighted fields.', fields) : null;
   }
 
   listTargets() {
-    // shortcut: one profile request per target to fill hasApprovedProfile; fine for a handful of targets, add the flag to GET /targets if lists grow
+    // shortcut: one profile and one scan-config request per target to fill the two flags; fine for a handful of targets, add the flags to GET /targets if lists grow
     return this.handle(this.http.get<BTarget[]>(`${this.base}/targets`)).pipe(
-      switchMap(list => list.length ? forkJoin(list.map(t => this.getProfile(t.id).pipe(map(p => ({ ...this.toTarget(t), hasApprovedProfile: !!p?.approved }))))) : of([])),
+      switchMap(list => list.length ? forkJoin(list.map(t => forkJoin([this.getProfile(t.id), this.getScanConfig(t.id)]).pipe(
+        map(([p, c]) => ({ ...this.toTarget(t), hasApprovedProfile: !!p?.approved, hasScanConfig: !!c })),
+      ))) : of([])),
     );
   }
   getTarget(id: string) {
@@ -209,11 +199,34 @@ export class HttpApi extends Api {
       switchMap(r => this.getTarget(r.target_id)),
     );
   }
-  updateTarget(): Observable<Target> {
-    return throwError(() => new ApiError('Editing a target is not supported by the server yet. Register it again instead.'));
+  updateTarget(id: string, input: TargetInput): Observable<Target> {
+    // The server never sends a saved API key back, so an empty key box on the
+    // edit form means "keep the stored key": the masked value goes up instead
+    // and the server puts the stored one back.
+    const keepsSavedKey = input.apiConfig.authType !== 'none' && !input.apiConfig.apiKey.trim();
+    const bad = this.checkInput(input, keepsSavedKey);
+    if (bad) return throwError(() => bad);
+    if (!input.authorizationConfirmed) {
+      return throwError(() => new ApiError('You must confirm that you are authorized to test this target.', { authorizationConfirmed: 'Authorization is required.' }));
+    }
+    const sent = keepsSavedKey ? { ...input, apiConfig: { ...input.apiConfig, apiKey: MASKED_KEY } } : input;
+    // FR-08: only save a target that answers. With a kept key there is no key
+    // here to test with, so that check is skipped and the stored key stands.
+    const checked: Observable<unknown> = keepsSavedKey ? of(null)
+      : this.testConnection(input).pipe(switchMap(c => c.ok ? of(c) : throwError(() => new ApiError(c.message))));
+    return checked.pipe(
+      switchMap(() => this.handle(this.http.put<{ target_id: string }>(`${this.base}/targets/${id}`, {
+        ...this.toSpec(sent),
+        name: input.name.trim(),
+        description: input.authorizedScope,
+        authorized_by: (JSON.parse(localStorage.getItem('llm_inspector_user') || '{}').email as string) || 'web user',
+        tags: [`provider:${input.apiConfig.provider}`, `model:${input.apiConfig.model}`],
+      }))),
+      switchMap(r => this.getTarget(r.target_id)),
+    );
   }
-  deleteTarget(): Observable<void> {
-    return throwError(() => new ApiError('Deleting a target is not supported by the server yet.'));
+  deleteTarget(id: string): Observable<void> {
+    return this.handle(this.http.delete<void>(`${this.base}/targets/${id}`));
   }
 
   // ---------- UC-03: the Context Agent on the backend writes the draft ----------
@@ -263,23 +276,24 @@ export class HttpApi extends Api {
     return of({ categories: [...cats], tools: ['garak', 'promptfoo'], reasons });
     }));
   }
-  getScanConfig(targetId: string) { return of(this.local().configs[targetId] ?? null); }
-  saveScanConfig(config: ScanConfig) {
+  getScanConfig(targetId: string): Observable<ScanConfig | null> {
+    return this.handle(this.http.get<ScanConfig | null>(`${this.base}/targets/${targetId}/scan-config`));
+  }
+  saveScanConfig(config: ScanConfig): Observable<ScanConfig> {
     const fields: Record<string, string> = {};
     if (!config.categories.length) fields['categories'] = 'Select at least one test category.';
     if (!config.tools.length) fields['tools'] = 'Select at least one security tool.';
     if (!(config.limits.maxRequests >= 1 && config.limits.maxRequests <= 500)) fields['maxRequests'] = 'Enter a number from 1 to 500.';
     if (Object.keys(fields).length) return throwError(() => new ApiError('Please correct the highlighted settings.', fields));
-    const saved = { ...config, savedAt: new Date().toISOString() };
-    this.saveLocal(l => { l.configs[config.targetId] = saved; });
-    return of(saved);
+    const { categories, tools, intensity, limits } = config;
+    return this.handle(this.http.put<ScanConfig>(
+      `${this.base}/targets/${config.targetId}/scan-config`, { categories, tools, intensity: intensity || 'small', limits }));
   }
 
   // ---------- UC-05 ----------
   startScan(targetId: string): Observable<ScanRun> {
-    const config = this.local().configs[targetId];
+    return forkJoin([this.getScanConfig(targetId), this.getProfile(targetId)]).pipe(switchMap(([config, profile]) => {
     if (!config) return throwError(() => new ApiError('Scan blocked: no tests and tools are selected for this target.'));
-    return this.getProfile(targetId).pipe(switchMap(profile => {
     if (!profile?.approved) return throwError(() => new ApiError('Scan blocked: the target has no approved profile.'));
     return this.handle(this.http.post<{ job_id: string }>(`${this.base}/scans`, {
       mode: 'manual',
@@ -401,18 +415,24 @@ export class HttpApi extends Api {
     }));
   }
 
-  // ---------- Brain LLM settings (MISSING in backend: the server reads its Brain LLM from .env) ----------
-  getBrainConfig() {
-    // until per-user settings exist, the server's own Brain LLM (.env) is used, so scans are never blocked here
-    return of(this.local().brain ?? { provider: 'server', endpoint: '', model: 'Configured on the server (.env)', apiKey: '', validated: true });
+  // ---------- Brain LLM settings (FR-28) ----------
+  /** The server never sends the API key back, only whether it has one. */
+  private toBrain(b: BBrain | null): BrainConfig {
+    if (!b) return { provider: 'server', endpoint: '', model: 'Configured on the server (.env)', apiKey: '', validated: true };
+    return { provider: b.provider, endpoint: b.endpoint, model: b.model, apiKey: '', validated: true };
   }
-  saveBrainConfig(config: BrainConfig) {
+  getBrainConfig(): Observable<BrainConfig | null> {
+    // nothing saved: the server falls back to its own Brain LLM (.env), so scans are never blocked here
+    return this.handle(this.http.get<BBrain | null>(`${this.base}/settings/brain`)).pipe(map(b => this.toBrain(b)));
+  }
+  saveBrainConfig(config: BrainConfig): Observable<BrainConfig> {
     const fields: Record<string, string> = {};
     if (!config.model.trim()) fields['model'] = 'Model name is required.';
+    if (config.provider === 'ollama' && !config.endpoint.trim()) fields['endpoint'] = 'Enter the Ollama URL.';
     if (Object.keys(fields).length) return throwError(() => new ApiError('Please correct the highlighted fields.', fields));
-    // only the provider and model are kept; the key stays on the server in .env
-    const saved = { ...config, apiKey: '', validated: true };
-    this.saveLocal(l => { l.brain = saved; });
-    return of(saved);
+    // an empty key box keeps the key already stored on the server
+    const { provider, endpoint, model, apiKey } = config;
+    return this.handle(this.http.put<BBrain>(`${this.base}/settings/brain`, { provider, endpoint, model, apiKey }))
+      .pipe(map(b => this.toBrain(b)));
   }
 }

@@ -35,14 +35,41 @@ from llm_inspector.config import Settings, get_settings
 from llm_inspector.jobs import TERMINAL_STATUSES, ScanJobRunner
 from llm_inspector.storage.database import Database
 from llm_inspector.target.manager import TargetManager
+from llm_inspector.target.target import RestTargetConfig, Target
 from llm_inspector.api.auth import WebAuth
 from llm_inspector.api.schemas import (
     ID_PATTERN,
+    ScanConfigBody,
     ScanRequest,
     TargetRegister,
     TargetSpec,
 )
 from llm_inspector.api.url_guard import BlockedURLError, check_url
+
+
+MASKED = "•"  # the bullet the UI shows instead of a saved API key
+
+
+def keep_saved_secrets(sent: dict[str, str], stored: dict[str, str]) -> dict[str, str]:
+    """Headers for an edited target: a value the UI could not fill in (empty, or
+    only the bullets it shows for a saved key) keeps the stored value."""
+    out = dict(sent)
+    for name, value in sent.items():
+        blank = not value.strip() or MASKED in value
+        if blank and name in stored:
+            out[name] = stored[name]
+        elif blank:
+            out.pop(name)
+    return out
+
+
+class BrainBody(BaseModel):
+    """FR-28: the Brain LLM the Context Agent and the Critic use."""
+
+    provider: str = Field(min_length=1, max_length=40)
+    endpoint: str = Field(default="", max_length=2000)
+    model: str = Field(min_length=1, max_length=200)
+    apiKey: str = Field(default="", max_length=500)  # blank keeps the stored key
 
 
 class LoginBody(BaseModel):
@@ -138,6 +165,31 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
         account = db.get_user(user)
         return models.User(user=user, name=account["name"], email=account["email"]) if account else models.User(user=user)
 
+    # ---- Brain LLM settings (FR-28) ----------------------------------------
+    def brain_public(saved: dict | None) -> dict | None:
+        """What the browser is allowed to see: never the API key itself."""
+        if not saved:
+            return None
+        return {"provider": saved.get("provider", ""), "endpoint": saved.get("endpoint", ""),
+                "model": saved.get("model", ""), "hasApiKey": bool(saved.get("apiKey"))}
+
+    @api.get("/settings/brain")
+    def get_brain_settings() -> dict | None:
+        raw = db.get_setting(profiles.BRAIN_SETTING)
+        return brain_public(json.loads(raw) if raw else None)
+
+    @api.put("/settings/brain")
+    def save_brain_settings(body: BrainBody) -> dict:
+        raw = db.get_setting(profiles.BRAIN_SETTING)
+        stored = json.loads(raw) if raw else {}
+        # a blank key box keeps the stored key, but only while the provider is
+        # the same one: another provider's key would only fail confusingly
+        keep = stored.get("apiKey", "") if stored.get("provider") == body.provider else ""
+        saved = {"provider": body.provider, "endpoint": body.endpoint, "model": body.model,
+                 "apiKey": body.apiKey or keep}
+        db.save_setting(profiles.BRAIN_SETTING, json.dumps(saved))
+        return brain_public(saved) or {}
+
     # ---- catalog & targets ---------------------------------------------------
     @api.get("/catalog")
     def get_catalog() -> models.Catalog:
@@ -162,6 +214,42 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
         db.set_target_owner(target.id, user)
         return models.TargetCreated(target_id=target.id, name=target.name)
 
+    @api.put("/targets/{target_id}")
+    def update_target(target_id: str, body: TargetRegister,
+                      user: str = Depends(sessions.require)) -> models.TargetCreated:
+        """UC-02: edit one of your own targets. Same body as POST /targets.
+
+        The stored API key is never sent to the browser, so the edit form sends
+        back a masked or empty value for it; such a header keeps the key that is
+        already stored (see keep_saved_secrets).
+        """
+        stored = db.get_target(target_or_404(target_id, user))
+        try:
+            check_url(body.url)
+        except BlockedURLError as e:
+            raise HTTPException(400, str(e)) from e
+        target = Target.from_dict(stored)
+        target.name, target.description = body.name, body.description
+        target.authorized_by = body.authorized_by or target.authorized_by
+        target.tags = body.tags
+        target.rest_config = RestTargetConfig(
+            uri=body.url, method=body.method,  # type: ignore[arg-type]
+            headers=keep_saved_secrets(body.headers, target.rest_config.headers),
+            request_template=body.body_template,
+            response_text_path=body.response_path or "response",
+            timeout_seconds=target.rest_config.timeout_seconds,
+        )
+        db.upsert_target(target.id, target.to_dict(), target.created_at)  # created_at is never overwritten
+        return models.TargetCreated(target_id=target.id, name=target.name)
+
+    @api.delete("/targets/{target_id}", status_code=204)
+    def delete_target(target_id: str, user: str = Depends(sessions.require)) -> None:
+        """UC-02: remove one of your own targets. Its scans are kept as history."""
+        target_or_404(target_id, user)
+        if db.target_has_unfinished_scan(target_id):
+            raise HTTPException(409, "Stop the running scan first.")
+        db.delete_target(target_id)
+
     @api.post("/targets/test-connection")
     async def test_connection(body: TargetSpec) -> models.ConnectionResult:
         try:
@@ -177,13 +265,28 @@ def create_app(settings: Settings | None = None, runner: ScanJobRunner | None = 
     @api.post("/targets/{target_id}/profile/generate")
     async def generate_profile(target_id: str, body: profiles.ProfileInput,
                                user: str = Depends(sessions.require)) -> dict:
-        return await profiles.generate(settings, db.get_target(target_or_404(target_id, user)), body)
+        brain = profiles.brain_settings(db, settings)  # FR-28: saved settings win over .env
+        return await profiles.generate(brain, db.get_target(target_or_404(target_id, user)), body)
 
     @api.put("/targets/{target_id}/profile")
     def approve_profile(target_id: str, body: profiles.Profile, user: str = Depends(sessions.require)) -> dict:
         saved = {**body.model_dump(), "targetId": target_or_404(target_id, user), "approved": True,
                  "createdAt": datetime.now(timezone.utc).isoformat()}
         db.save_profile(target_id, saved)
+        return saved
+
+    # ---- saved test selection (UC-04) -------------------------------------
+    @api.get("/targets/{target_id}/scan-config")
+    def get_scan_config(target_id: str, user: str = Depends(sessions.require)) -> dict | None:
+        """The tests and tools saved for this target, or null if none are saved."""
+        return db.get_scan_config(target_or_404(target_id, user))
+
+    @api.put("/targets/{target_id}/scan-config")
+    def save_scan_config(target_id: str, body: ScanConfigBody,
+                         user: str = Depends(sessions.require)) -> dict:
+        saved = {**body.model_dump(), "targetId": target_or_404(target_id, user),
+                 "savedAt": datetime.now(timezone.utc).isoformat()}
+        db.save_scan_config(target_id, saved)
         return saved
 
     @api.get("/ollama/models")
