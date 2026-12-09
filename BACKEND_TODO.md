@@ -18,7 +18,7 @@ in the browser so the flow still works end to end.
 | 5 | Security | `GET /targets` returns `rest_config.headers` in full, including API keys. Mask secret header values (e.g. `"••••••••"`) in every response. | — |
 | 6 | Brain LLM per user (FR-28) | `GET/PUT /settings/brain-llm {provider, endpoint, model, apiKey}`; validate with one test call. | Server's `.env` Brain LLM is used |
 | 7 | UC-04 | `GET /targets/{id}/suggested-tests` → `{categories, tools, reasons}` from the Reasoning Engine. `GET/PUT /targets/{id}/scan-config` to keep a saved selection. | Simple rules; selection kept in the browser |
-| 9 | Frontend config | PyRIT, Giskard and promptfoo redteam already run in the backend, but `frontend/src/app/core/config.ts` still lists them in `plannedTools` (shown as "Planned (FYP-2)"). Remove them there once the team wants them in the UI. | Shown as planned |
+| 9 | Frontend config | ✅ Done: PyRIT, Giskard and promptfoo redteam can be picked (`plannedTools` in `config.ts` is empty) | — |
 | 8 | Edit / delete target | `PUT /targets/{id}` and `DELETE /targets/{id}`. | Buttons show "not supported yet" |
 
 Errors: keep FastAPI's format (`{"detail": "message"}`, or the validation list). The frontend shows

@@ -121,7 +121,7 @@ For the FYP-1 evaluation, `frontend/src/app/core/config.ts` is set so that:
 - the login page has no Data source switch (set `SHOW_DATA_SOURCE_SWITCH = true` to bring back the
   browser-only **Demo data** mode, which needs no backend),
 - the "Fill example" buttons are hidden (`showExampleButtons`),
-- FYP-2 tools and categories are shown but marked "Planned (FYP-2)" (`plannedTools`, `plannedCategories`).
+- all five tools can be picked; the Adaptive category is still marked "Planned (FYP-2)" (`plannedTools`, `plannedCategories`).
 
 ## Where things are in the frontend
 
